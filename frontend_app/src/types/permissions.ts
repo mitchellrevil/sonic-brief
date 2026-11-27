@@ -1,4 +1,4 @@
-// Permission level-based access control system for Community Brief
+// Permission level-based access control system for Sonic Brief
 
 export enum PermissionLevel {
   USER = "User",

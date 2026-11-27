@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
  */
 interface ErrorBoundaryProps {
   /** The error that was caught */
-  error: Error;
+  error: unknown;
   /** Optional function to reset/retry the failed operation */
   reset?: () => void;
   /** Whether this error is from route loading (affects messaging) */
@@ -65,6 +65,7 @@ export function ErrorBoundary({
   isRetrying = false,
 }: ErrorBoundaryProps) {
   const router = useRouter();
+  const displayError = error instanceof Error ? error : new Error(typeof error === "string" ? error : "Unknown error");
 
   const handleReset = () => {
     if (reset) {
@@ -93,7 +94,7 @@ export function ErrorBoundary({
         <CardContent className="space-y-4">
           <div className="bg-destructive/10 p-3 rounded-lg">
             <p className="text-sm font-mono text-destructive/80 break-words">
-              {error.message || "Unknown error"}
+              {displayError.message || "Unknown error"}
             </p>
           </div>
 
@@ -129,7 +130,7 @@ export function ErrorBoundary({
             <details className="text-xs text-muted-foreground">
               <summary>Error details (dev only)</summary>
               <pre className="mt-2 p-2 bg-muted rounded overflow-auto max-h-40">
-                {error.stack}
+                {displayError.stack}
               </pre>
             </details>
           )}

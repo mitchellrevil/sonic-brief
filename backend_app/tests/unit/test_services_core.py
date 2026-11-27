@@ -8,7 +8,6 @@ Tests for service provider functions (dependency injection factories) including:
 - get_job_service
 - get_job_management_service
 - get_job_sharing_service
-- get_session_tracking_service
 - get_export_service
 - get_prompt_store
 - get_user_service
@@ -63,7 +62,6 @@ def mock_request():
     app = MagicMock()
     app.state.permission_cache = MagicMock()
     app.state.storage_service = MagicMock()
-    app.state.session_tracking_service = MagicMock()
     app.state.system_health_service = MagicMock()
 
     request = MagicMock()
@@ -222,7 +220,9 @@ class TestGetJobManagementService:
         from app.deps import get_job_management_service
         mock_job_service = MagicMock()
         
-        result = get_job_management_service(mock_cosmos_service, mock_job_service)
+        result = get_job_management_service(
+            mock_cosmos_service, mock_job_service, MagicMock()
+        )
         
         assert result is not None
         from app.services.jobs.job_management_service import JobManagementService
@@ -245,22 +245,6 @@ class TestGetJobSharingService:
         assert result is not None
         from app.services.jobs.job_sharing_service import JobSharingService
         assert isinstance(result, JobSharingService)
-
-
-# ============================================================================
-# TEST: get_session_tracking_service
-# ============================================================================
-
-class TestGetSessionTrackingService:
-    """Tests for get_session_tracking_service factory."""
-    
-    def test_returns_session_tracking_service_instance(self, mock_request):
-        """Given Cosmos available, when getting session tracking service, then returns instance."""
-        from app.deps import get_session_tracking_service
-
-        result = get_session_tracking_service(mock_request)
-
-        assert result is mock_request.app.state.session_tracking_service
 
 
 # ============================================================================

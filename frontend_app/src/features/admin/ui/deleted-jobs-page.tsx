@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Calendar,
@@ -11,7 +11,6 @@ import {
   User,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
-import { toast } from "sonner";
 import { useEffect, useMemo, useState } from "react";
 import { SmartBreadcrumb } from "@/components/ui/smart-breadcrumb";
 import { PageHeading } from "@/components/ui/page-heading";
@@ -36,9 +35,8 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { getDeletedJobs, permanentDeleteJob, restoreJob } from "@/features/recordings/data/api";
-import { recordingsKeys } from "@/features/recordings/data/keys";
-import { UserSelect } from "@/features/users/ui/UserSelect";
+import { getDeletedRecordingsQuery, usePermanentlyDeleteRecording, useRestoreRecording } from "@/features/recordings";
+import { UserSelect } from "@/features/users/selection";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { EnhancedPagination } from "@/components/ui/pagination";
 import { RecordingCardSkeletonGrid } from "@/components/ui/recording-card-skeleton";
@@ -46,28 +44,19 @@ import { RecordingCardSkeletonGrid } from "@/components/ui/recording-card-skelet
 type DeletedJob = {
   id: string;
   user_id: string;
-  deleted_by: string;
+  deleted_by?: string;
   file_name?: string;
   file_path?: string;
   status?: string;
-  created_at?: string;
-  deleted_at?: string;
+  created_at?: string | number;
+  deleted_at?: string | number;
   user_email?: string;
-  transcription_file_path?: string;
-  analysis_file_path?: string;
-};
-
-type DeletedJobsResponse = {
-  status: string;
-  message: string;
-  count: number;
-  jobs: Array<DeletedJob>;
-  total_count?: number;
+  transcription_file_path?: string | null;
+  analysis_file_path?: string | null;
 };
 
 export function AdminDeletedJobsPage() {
   const breadcrumbs = useBreadcrumbs();
-  const queryClient = useQueryClient();
   const [userFilter, setUserFilter] = useState<string>("all");
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage] = useState(20);
@@ -77,87 +66,11 @@ export function AdminDeletedJobsPage() {
     isLoading,
     error: queryError,
     refetch,
-  } = useQuery<DeletedJobsResponse>({
-    queryKey: recordingsKeys.deletedJobs(currentPage, itemsPerPage, userFilter),
-    queryFn: async () => {
-      const offset = (currentPage - 1) * itemsPerPage;
-      // Pass user_id to backend if not "all"
-      const userId = userFilter !== "all" ? userFilter : undefined;
-      const result: unknown = await getDeletedJobs(itemsPerPage, offset, userId);
-      // Ensure result matches DeletedJobsResponse shape
-        if (
-          result &&
-          typeof result === "object" &&
-          "count" in result &&
-          ("jobs" in result || "records" in result || "deleted_jobs" in result)
-        ) {
-          const payload = result as any;
-          // If the API returns 'records' instead of 'jobs', map it accordingly
-          if ("records" in result && !("jobs" in result)) {
-            return {
-              status: payload.status,
-              message: payload.message,
-              count: Array.isArray(payload.records) ? payload.records.length : 0,
-              jobs: Array.isArray(payload.records) ? payload.records : [],
-            };
-          }
+  } = useQuery(getDeletedRecordingsQuery(currentPage, itemsPerPage, userFilter));
 
-          // If the API returns 'deleted_jobs' (admin endpoint), map it to 'jobs'
-          if ("deleted_jobs" in result && !("jobs" in result)) {
-            return {
-              status: payload.status,
-              message: payload.message,
-              count: Array.isArray(payload.deleted_jobs) ? payload.deleted_jobs.length : 0,
-              jobs: Array.isArray(payload.deleted_jobs) ? payload.deleted_jobs : [],
-              total_count: payload.total_count,
-            };
-          }
-
-          return result as DeletedJobsResponse;
-        }
-      // Fallback: transform result to DeletedJobsResponse if needed
-      const payload = result as any;
-      return {
-        status: payload.status,
-        message: payload.message,
-        count: Array.isArray(payload.jobs) ? payload.jobs.length : 0,
-        jobs: Array.isArray(payload.jobs) ? payload.jobs : [],
-        total_count: payload.total_count,
-      };
-    },
-    staleTime: 30000, // Cache for 30 seconds
-  });
-
-  const restoreJobMutation = useMutation({
-    mutationFn: restoreJob,
-    onSuccess: (_, jobId) => {
-      toast.success("Job restored successfully!");
-      // Invalidate all job-related caches
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.single(jobId) });
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.deletedJobs() });
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.base() });
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.adminAllJobs() });
-    },
-    onError: (error: Error) => {
-      toast.error(`Failed to restore job: ${error.message}`);
-    },
-  });
-
-  const permanentDeleteMutation = useMutation({
-    mutationFn: permanentDeleteJob,
-    onSuccess: (_, jobId) => {
-      toast.success("Job permanently deleted!");
-      // Invalidate all job-related caches
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.single(jobId) });
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.deletedJobs() });
-    },
-    onError: (error: Error) => {
-      toast.error(`Failed to permanently delete job: ${error.message}`);
-    },
-  });
-
-  // Unified deleted jobs array (support both `jobs` and `deleted_jobs` keys)
-  const deletedJobs: Array<DeletedJob> = (deletedJobsData as any)?.jobs || (deletedJobsData as any)?.deleted_jobs || [];
+  const restoreJobMutation = useRestoreRecording();
+  const permanentDeleteMutation = usePermanentlyDeleteRecording();
+  const deletedJobs: Array<DeletedJob> = deletedJobsData?.jobs ?? [];
 
   // Build a map of user IDs to user information for displaying user details
   // Note: We no longer pre-fetch all users since UserSelect handles that
@@ -231,7 +144,7 @@ export function AdminDeletedJobsPage() {
     );
   }
 
-  const totalCount = deletedJobsData ? (deletedJobsData.total_count ?? deletedJobsData.count) : 0;
+  const totalCount = deletedJobsData?.total_count ?? 0;
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-background to-muted/20">

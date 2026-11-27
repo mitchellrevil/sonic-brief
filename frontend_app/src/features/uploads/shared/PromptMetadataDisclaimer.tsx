@@ -5,7 +5,7 @@ import {
   PROMPT_METADATA_LABELS,
   PROMPT_METADATA_MESSAGES,
   normalizePromptMetadata,
-} from "@/features/prompt-management/lib/prompt-metadata";
+} from "@/shared/data/templates/prompt-metadata";
 
 interface PromptMetadataDisclaimerProps {
   metadata?: PromptMetadata | null;

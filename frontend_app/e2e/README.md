@@ -2,6 +2,31 @@
 
 This folder contains Playwright end-to-end tests.
 
+## CI browser checks
+
+Run `pnpm exec playwright test --config playwright.ci.config.ts` from
+`frontend_app`. Install `backend_app/requirements.txt` into Python 3.11 first;
+set `E2E_PYTHON` to its executable if it is not the default `python`.
+
+This suite uses synthetic data and starts one frontend server and one local API.
+It covers telemetry, analytics, recording names and storage, upload recovery and
+credential sessions without Azure resources or sign-in credentials. Two workers
+run independent files concurrently; tests within each file remain serial because
+the credential tests reset shared API state. Each test gets a fresh browser context.
+Failure traces and screenshots are included in `playwright-report/ci`.
+
+For credential-session checks alone, use `playwright.regressions.config.ts`.
+
+The browser-specific Vite configuration discovers harness dependencies and warms
+their source files before navigation. It uses a separate cache and inherits the
+application's plugins and settings. Credential tests wait for the document and
+assert the API session and visible page, avoiding a wait for external fonts.
+
+The SDK acceptance test flushes through the production reload lifecycle hook
+instead of waiting for each export interval. Native timers still deliver uncaught
+errors and rejected promises. The separate outage test checks scheduled exports
+and buffer saturation with controlled time.
+
 ## How auth works
 
 Tests use cookie-based sessions from the FastAPI backend.

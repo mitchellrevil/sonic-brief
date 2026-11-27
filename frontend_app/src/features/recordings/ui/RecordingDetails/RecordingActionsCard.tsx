@@ -1,5 +1,6 @@
-import { memo } from 'react';
+import { memo, useEffect } from 'react';
 import { Download, FileText, Link as LinkIcon, MessageSquare, RotateCcw, Share2, Trash2 } from 'lucide-react';
+import { exposeFeature, featureEvent } from '@/lib/telemetry';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,8 +21,8 @@ interface RecordingActionsCardProps {
   canManageSharing?: boolean;
   canDelete?: boolean;
   jobId: string;
-  onShare: () => void;
-  onDelete: () => void;
+  onShare?: () => void;
+  onDelete?: () => void;
   onReprocess?: () => void;
   onDownloadAudio?: () => void;
   onDownloadTranscription?: () => void;
@@ -93,7 +94,15 @@ export const RecordingActionsCard = memo(function RecordingActionsCardView({
   };
 
   const fileType = getFileType(resolveAnalysisPath());
-  const showShareButton = isOwner || canManageSharing;
+  const showShareButton = Boolean(onShare) && (isOwner || canManageSharing);
+  useEffect(() => {
+    if (showShareButton) {
+      exposeFeature("sharing_create", { job_id: jobId });
+    }
+    if (onReprocess) exposeFeature("reprocessing", { job_id: jobId });
+    if (onChatWithAnalysis) exposeFeature("analysis_chat", { job_id: jobId });
+    if (onProcessTeams) exposeFeature("teams_import");
+  }, [showShareButton, jobId, Boolean(onReprocess), Boolean(onChatWithAnalysis), Boolean(onProcessTeams)]);
 
   const getAttemptFileName = (attemptNumber: number = normalizedAttempts.length) => {
     const suffix = normalizedAttempts.length > 1 ? `_attempt_${attemptNumber}` : '';
@@ -233,7 +242,7 @@ export const RecordingActionsCard = memo(function RecordingActionsCardView({
           </>
         )}
 
-        {canDelete && (
+        {canDelete && onDelete && (
           <>
             <Button
               onClick={onDelete}

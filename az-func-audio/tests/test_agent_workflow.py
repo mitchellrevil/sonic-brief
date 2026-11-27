@@ -1,7 +1,7 @@
 import pytest
 
-from agent.models import WorkflowValidationError
-from agent.workflow import run_meeting_template_workflow
+from analysis.structured_review.models import WorkflowValidationError
+from analysis.structured_review.workflow import run_meeting_template_workflow
 
 
 def _agents(_config):

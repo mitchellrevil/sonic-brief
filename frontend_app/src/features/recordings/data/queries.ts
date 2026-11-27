@@ -4,25 +4,26 @@ import type { AudioListValues } from "@/shared/schema/audio-list.schema";
 import type {
   AnalysisRefinementRequest,
   AudioRecording,
-  ReprocessRequest,
   SharedJobsResponse,
 } from "@/types/api";
 import {
+  fetchAllJobsApi,
   fetchRecordingByIdApi,
   getAudioRecordings,
   getAudioTranscription,
+  getDeletedJobs,
+  getJobSharingInfo,
   getRefinementHistory,
   getRefinementSuggestions,
   getSharedJobs,
   refineAnalysis,
-  reprocessJob,
   updateTranscriptionSpeakerNames,
 } from "@/features/recordings/data/api";
 import { recordingsKeys } from "@/features/recordings/data/keys";
 
 function sortAudioRecordings(data: Array<AudioRecording>) {
   if (!Array.isArray(data)) return [];
-  return data.sort(
+  return [...data].sort(
     (a, b) =>
       new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
   );
@@ -98,17 +99,17 @@ export function getAudioRecordingsInfiniteQuery(filters: AudioListValues = {}, p
 export function getAudioRecordingQuery(id: string) {
   return queryOptions({
     queryKey: recordingsKeys.single(id),
-    queryFn: async () => fetchRecordingByIdApi(id),
-    enabled: !!id,
+    queryFn: async ({ signal }) => fetchRecordingByIdApi(id, signal),
+    enabled: (query) => !!id && !query.state.data?.deleted,
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
   });
 }
 
-export function getAudioTranscriptionQuery(id: string) {
+export function getAudioTranscriptionQuery(id: string, version?: { revision?: string; status: string; documentId?: string }) {
   return queryOptions({
-    queryKey: recordingsKeys.transcription(id),
-    queryFn: () => getAudioTranscription(id),
+    queryKey: version ? [...recordingsKeys.transcription(id), version] : recordingsKeys.transcription(id),
+    queryFn: ({ signal }) => getAudioTranscription(id, signal, version?.documentId),
     enabled: !!id,
     retry: (failureCount, error: any) => {
       const status = error?.status || error?.response?.status;
@@ -144,12 +145,42 @@ export function getRefinementSuggestionsQuery(jobId: string) {
   });
 }
 
-export function getSharedJobsQuery() {
+export function getSharedJobsQuery(page = 1, pageSize = 12, search = "", scope: "all" | "shared" | "owned" = "all") {
   return queryOptions({
-    queryKey: recordingsKeys.sharedJobs(),
-    queryFn: async (): Promise<SharedJobsResponse> => getSharedJobs(),
+    queryKey: recordingsKeys.sharedJobs(page, pageSize, search, scope),
+    queryFn: (): Promise<SharedJobsResponse> => getSharedJobs({
+      search: search || undefined, scope, limit: pageSize, offset: (page - 1) * pageSize,
+    }),
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
+  });
+}
+
+export function getRecordingSharingQuery(jobId: string) {
+  return queryOptions({
+    queryKey: recordingsKeys.jobSharingInfo(jobId),
+    queryFn: () => getJobSharingInfo(jobId),
+    staleTime: 30000,
+  });
+}
+
+export function getAdminRecordingsQuery(page = 1, pageSize = 20, user = "all", search = "") {
+  return queryOptions({
+    queryKey: recordingsKeys.adminAllJobs(page, pageSize, user, search),
+    queryFn: () => fetchAllJobsApi(pageSize, (page - 1) * pageSize, user === "all" ? undefined : user, search),
+    placeholderData: (previousData) => previousData,
+    staleTime: 30000,
+  });
+}
+
+export function getDeletedRecordingsQuery(page = 1, pageSize = 20, user = "all") {
+  return queryOptions({
+    queryKey: recordingsKeys.deletedJobs(page, pageSize, user),
+    queryFn: async () => {
+      const response = await getDeletedJobs(pageSize, (page - 1) * pageSize, user === "all" ? undefined : user);
+      return { ...response, jobs: response.jobs ?? response.deleted_jobs };
+    },
+    staleTime: 30000,
   });
 }
 
@@ -175,52 +206,6 @@ export function useAnalysisRefinementMutation() {
   });
 }
 
-export function useReprocessJobMutation() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: ({ jobId, request }: { jobId: string; request: ReprocessRequest }) =>
-      reprocessJob(jobId, request),
-    onMutate: async (variables) => {
-      await queryClient.cancelQueries({
-        queryKey: recordingsKeys.single(variables.jobId),
-      });
-
-      const previousJob = queryClient.getQueryData(recordingsKeys.single(variables.jobId));
-
-      queryClient.setQueryData(
-        recordingsKeys.single(variables.jobId),
-        (old: any) => {
-          if (!old) return old;
-          return {
-            ...old,
-            status: "analysing",
-            analysis_in_progress: true,
-          };
-        },
-      );
-
-      return { previousJob };
-    },
-    onSuccess: (_data, variables) => {
-      queryClient.invalidateQueries({
-        queryKey: recordingsKeys.single(variables.jobId),
-      });
-      queryClient.invalidateQueries({
-        queryKey: recordingsKeys.base(),
-      });
-    },
-    onError: (_err, variables, context) => {
-      if (context?.previousJob) {
-        queryClient.setQueryData(
-          recordingsKeys.single(variables.jobId),
-          context.previousJob,
-        );
-      }
-    },
-  });
-}
-
 export function useUpdateTranscriptionSpeakerNamesMutation() {
   const queryClient = useQueryClient();
 
@@ -234,9 +219,9 @@ export function useUpdateTranscriptionSpeakerNamesMutation() {
     }) => updateTranscriptionSpeakerNames(jobId, speakerNames),
     onSuccess: (data, variables) => {
       queryClient.setQueryData(recordingsKeys.transcription(variables.jobId), data.transcription);
+      queryClient.setQueriesData({ queryKey: recordingsKeys.transcription(variables.jobId) }, data.transcription);
       queryClient.invalidateQueries({ queryKey: recordingsKeys.single(variables.jobId) });
       queryClient.invalidateQueries({ queryKey: recordingsKeys.base() });
     },
   });
 }
-

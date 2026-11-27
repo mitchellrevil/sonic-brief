@@ -18,21 +18,21 @@ class BusinessUnitStatsRepository:
     def _prompts_container(self):
         return self.cosmos.get_container("prompts")
 
-    async def _query_items(self, container: Any, query: str, params: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    async def _query_items(self, container: Any, query: str, params: List[Dict[str, Any]]) -> List[Any]:
         iterator = container.query_items(query=query, parameters=params)
         return [item async for item in iterator]
 
     async def get_stats(self, business_unit_id: str) -> Dict[str, int]:
         params = [{"name": "@bu_id", "value": business_unit_id}]
 
-        user_query = "SELECT COUNT(1) as count FROM c WHERE ARRAY_CONTAINS(c.business_unit_ids, @bu_id)"
+        user_query = "SELECT VALUE COUNT(1) FROM c WHERE ARRAY_CONTAINS(c.business_unit_ids, @bu_id)"
         editor_query = (
-            "SELECT COUNT(1) as count FROM c "
+            "SELECT VALUE COUNT(1) FROM c "
             "WHERE ARRAY_CONTAINS(c.business_unit_ids, @bu_id) AND c.permission = 'Editor'"
         )
-        category_query = "SELECT COUNT(1) as count FROM c WHERE c.business_unit_id = @bu_id AND c.type = 'prompt_category'"
+        category_query = "SELECT VALUE COUNT(1) FROM c WHERE c.business_unit_id = @bu_id AND c.type = 'prompt_category'"
         subcategory_query = (
-            "SELECT COUNT(1) as count FROM c WHERE c.business_unit_id = @bu_id AND c.type = 'prompt_subcategory'"
+            "SELECT VALUE COUNT(1) FROM c WHERE c.business_unit_id = @bu_id AND c.type = 'prompt_subcategory'"
         )
         subcategory_docs_query = (
             "SELECT c.prompts FROM c WHERE c.business_unit_id = @bu_id AND c.type = 'prompt_subcategory'"
@@ -50,9 +50,9 @@ class BusinessUnitStatsRepository:
         )
 
         return {
-            "total_users": user_results[0]["count"] if user_results else 0,
-            "total_editors": editor_results[0]["count"] if editor_results else 0,
-            "total_categories": category_results[0]["count"] if category_results else 0,
-            "total_subcategories": subcategory_results[0]["count"] if subcategory_results else 0,
+            "total_users": int(user_results[0]) if user_results else 0,
+            "total_editors": int(editor_results[0]) if editor_results else 0,
+            "total_categories": int(category_results[0]) if category_results else 0,
+            "total_subcategories": int(subcategory_results[0]) if subcategory_results else 0,
             "total_prompts": sum(len(doc.get("prompts", {})) for doc in subcategory_docs),
         }

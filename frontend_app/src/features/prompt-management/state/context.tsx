@@ -213,6 +213,7 @@ export function PromptManagementProvider({
       prompt_metadata?: PromptMetadata | null,
       recording_disclaimer_enabled?: boolean,
       recording_disclaimer?: string | null,
+      transcription_phrases?: Array<string>,
     ) => {
       await patchTemplate(subcategoryId, {
         name,
@@ -229,6 +230,7 @@ export function PromptManagementProvider({
         prompt_metadata,
         recording_disclaimer_enabled,
         recording_disclaimer,
+        transcription_phrases,
       });
       await invalidateCatalog();
     },

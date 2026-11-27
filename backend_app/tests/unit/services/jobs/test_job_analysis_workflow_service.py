@@ -15,12 +15,14 @@ def _workflow(
     chat_history_service: MagicMock | None = None,
     job_service: MagicMock | None = None,
     reprocess_service: MagicMock | None = None,
+    prompt_catalog: MagicMock | None = None,
 ) -> JobAnalysisWorkflowService:
     return JobAnalysisWorkflowService(
         chat_service=chat_service or MagicMock(),
         chat_history_service=chat_history_service or MagicMock(),
         job_service=job_service or MagicMock(),
         reprocess_service=reprocess_service or MagicMock(),
+        prompt_catalog=prompt_catalog or MagicMock(),
     )
 
 
@@ -126,11 +128,17 @@ async def test_reprocess_job_analysis_delegates_to_service_when_authorized(monke
     reprocess_service.reprocess_job_analysis = AsyncMock(
         return_value=JobReprocessResult(200, {"status": "success"})
     )
+    prompt_catalog = MagicMock()
+    prompt_catalog.require_runtime_template = AsyncMock(return_value={"folder_id": "cat-2"})
     monkeypatch.setattr(
         "backend_app.app.services.jobs.job_analysis_workflow_service.check_job_access",
         lambda job, user, permission: True,
     )
-    workflow = _workflow(job_service=job_service, reprocess_service=reprocess_service)
+    workflow = _workflow(
+        job_service=job_service,
+        reprocess_service=reprocess_service,
+        prompt_catalog=prompt_catalog,
+    )
 
     result = await workflow.reprocess_job_analysis(
         job_id="j1",
@@ -144,6 +152,9 @@ async def test_reprocess_job_analysis_delegates_to_service_when_authorized(monke
     )
 
     assert result == {"status": "success"}
+    prompt_catalog.require_runtime_template.assert_awaited_once_with(
+        "sub-2", current_user={"id": "u1"}
+    )
     reprocess_service.reprocess_job_analysis.assert_awaited_once_with(
         job_id="j1",
         request_payload={
@@ -209,6 +220,39 @@ async def test_reprocess_job_analysis_raises_for_missing_or_inaccessible_job(mon
 
 
 @pytest.mark.asyncio
+async def test_reprocess_job_analysis_rejects_inaccessible_effective_template(monkeypatch):
+    job_service = MagicMock()
+    job_service.get_job = AsyncMock(
+        return_value={"id": "j1", "prompt_category_id": "cat-1", "prompt_subcategory_id": "restricted"}
+    )
+    reprocess_service = MagicMock()
+    reprocess_service.reprocess_job_analysis = AsyncMock()
+    prompt_catalog = MagicMock()
+    prompt_catalog.require_runtime_template = AsyncMock(side_effect=PermissionError("Denied"))
+    monkeypatch.setattr(
+        "backend_app.app.services.jobs.job_analysis_workflow_service.check_job_access",
+        lambda job, user, permission: True,
+    )
+    workflow = _workflow(
+        job_service=job_service,
+        reprocess_service=reprocess_service,
+        prompt_catalog=prompt_catalog,
+    )
+
+    with pytest.raises(PermissionError):
+        await workflow.reprocess_job_analysis(
+            job_id="j1",
+            request=ReprocessRequest(),
+            current_user={"id": "u1"},
+        )
+
+    prompt_catalog.require_runtime_template.assert_awaited_once_with(
+        "restricted", current_user={"id": "u1"}
+    )
+    reprocess_service.reprocess_job_analysis.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_reprocess_status_requires_job_access_and_matching_operation(monkeypatch):
     job_service = MagicMock()
     job_service.get_job = AsyncMock(return_value={"id": "j1"})
@@ -246,3 +290,44 @@ async def test_reprocess_status_requires_job_access_and_matching_operation(monke
             operation_id="op-2",
             current_user={"id": "u1"},
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('retry_count', [0, 1])
+async def test_completed_partial_job_can_be_reanalysed(monkeypatch, retry_count):
+    job = {
+        'id': 'j1', 'user_id': 'u1', 'status': 'completed',
+        'documents': [
+            {'source_id': 'D1', 'status': 'processed'},
+            {'source_id': 'D2', 'status': 'processing_failed',
+             'processing_retry_count': retry_count,
+             'failure': {'retryable': False, 'reason': 'No readable text'}},
+        ],
+    }
+    jobs = MagicMock(get_job=AsyncMock(return_value=job))
+    reprocess = MagicMock(reprocess_job_analysis=AsyncMock(
+        return_value=JobReprocessResult(200, {'status': 'success'})
+    ))
+    monkeypatch.setattr(
+        'backend_app.app.services.jobs.job_analysis_workflow_service.validate_prompt_template_usage',
+        AsyncMock(),
+    )
+    result = await _workflow(job_service=jobs, reprocess_service=reprocess).reprocess_job_analysis(
+        job_id='j1', request=ReprocessRequest(), current_user={'id': 'u1'},
+    )
+    assert result == {'status': 'success'}
+    assert reprocess.reprocess_job_analysis.call_args.kwargs['job']['documents'] == job['documents']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('status', ['failed', 'error'])
+async def test_failed_job_cannot_bypass_recovery_via_reanalysis(status):
+    from backend_app.app.core.errors.domain import ValidationError
+
+    jobs = MagicMock(get_job=AsyncMock(return_value={'id': 'j1', 'user_id': 'u1', 'status': status}))
+    reprocess = MagicMock(reprocess_job_analysis=AsyncMock())
+    with pytest.raises(ValidationError, match='recovery action'):
+        await _workflow(job_service=jobs, reprocess_service=reprocess).reprocess_job_analysis(
+            job_id='j1', request=ReprocessRequest(), current_user={'id': 'u1'},
+        )
+    reprocess.reprocess_job_analysis.assert_not_awaited()

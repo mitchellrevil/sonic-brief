@@ -231,14 +231,14 @@ class TestGetBusinessUnitStats:
         )
         mock_auth_container.query_items = MagicMock(
             side_effect=[
-                make_iterator([{"count": 10}]),
-                make_iterator([{"count": 2}]),
+                make_iterator([10]),
+                make_iterator([2]),
             ]
         )
         mock_prompts_container.query_items = MagicMock(
             side_effect=[
-                make_iterator([{"count": 3}]),
-                make_iterator([{"count": 4}]),
+                make_iterator([3]),
+                make_iterator([4]),
                 make_iterator([{"prompts": {"p1": {}, "p2": {}}}]),
             ]
         )

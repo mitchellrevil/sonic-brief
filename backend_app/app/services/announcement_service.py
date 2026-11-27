@@ -16,7 +16,6 @@ from ..utils.cache_utils import TTLCache
 
 logger = get_logger(__name__)
 
-_active_announcements_cache = TTLCache[List[Dict[str, Any]]](default_ttl=600.0)
 _announcement_by_id_cache = TTLCache[Dict[str, Any]](default_ttl=600.0)
 
 
@@ -192,11 +191,6 @@ class AnnouncementService(AnnouncementServiceInterface):
         Returns:
             List of active announcements for the user.
         """
-        cache_key = self._active_cache_key(user)
-        cached = await _active_announcements_cache.get(cache_key)
-        if cached is not None:
-            return cached
-
         now_ms = self._epoch_ms()
         user_role = user.get("permission", "USER")
         user_id = user.get("id")
@@ -216,15 +210,14 @@ class AnnouncementService(AnnouncementServiceInterface):
         if user.get("business_unit_id"):
             user_service_areas.append(user["business_unit_id"])
 
-        announcements = await self._announcement_repository.get_active_for_user(
+        # Visibility can change in another API worker between requests.
+        return await self._announcement_repository.get_active_for_user(
             now_ms=now_ms,
             user_role=user_role,
             user_id=user_id,
             user_email=user_email,
             user_service_areas=user_service_areas,
         )
-        await _active_announcements_cache.set(cache_key, announcements)
-        return announcements
 
     async def mark_announcement_read(
         self,
@@ -260,26 +253,4 @@ class AnnouncementService(AnnouncementServiceInterface):
 
     @classmethod
     async def _invalidate_cached_responses(cls) -> None:
-        await _active_announcements_cache.clear()
         await _announcement_by_id_cache.clear()
-
-    @staticmethod
-    def _active_cache_key(user: Dict[str, Any]) -> str:
-        business_unit_ids = ",".join(
-            sorted(
-                str(value)
-                for value in (user.get("business_unit_ids") or [])
-                if isinstance(value, str) and value
-            )
-        )
-        business_unit_names = ",".join(
-            sorted(
-                str(value)
-                for value in (user.get("business_unit_names") or [])
-                if isinstance(value, str) and value
-            )
-        )
-        return (
-            f"{user.get('id')}:{user.get('permission')}:{user.get('business_unit_id')}:"
-            f"{business_unit_ids}:{business_unit_names}"
-        )

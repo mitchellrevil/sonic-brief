@@ -10,7 +10,7 @@ Tests the provider registry system and selection precedence:
 import pytest
 from unittest.mock import Mock, patch
 
-from services.analysis_service import AnalysisService, AnalysisServiceError
+from analysis.model_client import AnalysisModelClient, ModelRequestError
 
 
 # ============================================================================
@@ -19,9 +19,9 @@ from services.analysis_service import AnalysisService, AnalysisServiceError
 
 def test_provider_registry_maps_names_to_classes():
     """Test that provider registry contains expected provider mappings"""
-    from services.analysis_provider_registry import PROVIDER_REGISTRY, get_analysis_provider_registry
-    from services.analysis_providers.responses_provider import ResponsesProvider
-    from services.analysis_providers.chat_completions_provider import ChatCompletionsProvider
+    from analysis.model_client import PROVIDER_REGISTRY, get_analysis_provider_registry
+    from analysis.providers.responses import ResponsesProvider
+    from analysis.providers.chat_completions import ChatCompletionsProvider
     
     # Test module-level constant
     assert "responses" in PROVIDER_REGISTRY
@@ -38,7 +38,7 @@ def test_provider_registry_maps_names_to_classes():
 
 def test_provider_registry_is_immutable():
     """Test that provider registry cannot be modified at runtime"""
-    from services.analysis_provider_registry import get_analysis_provider_registry
+    from analysis.model_client import get_analysis_provider_registry
     
     registry = get_analysis_provider_registry()
     
@@ -56,13 +56,13 @@ def test_provider_registry_is_immutable():
 
 
 # ============================================================================
-# AnalysisService Registry Integration Tests
+# AnalysisModelClient Registry Integration Tests
 # ============================================================================
 
 def test_analysis_service_accepts_provider_registry(app_config, mock_credential):
-    """Test that AnalysisService accepts provider_registry parameter"""
-    from services.analysis_providers.responses_provider import ResponsesProvider
-    from services.analysis_providers.chat_completions_provider import ChatCompletionsProvider
+    """Test that AnalysisModelClient accepts provider_registry parameter"""
+    from analysis.providers.responses import ResponsesProvider
+    from analysis.providers.chat_completions import ChatCompletionsProvider
     
     custom_registry = {
         "responses": ResponsesProvider,
@@ -70,15 +70,15 @@ def test_analysis_service_accepts_provider_registry(app_config, mock_credential)
     }
     
     # Should not raise error
-    service = AnalysisService(config=app_config, credential=mock_credential, provider_registry=custom_registry)
+    service = AnalysisModelClient(config=app_config, credential=mock_credential, provider_registry=custom_registry)
     assert service.provider_registry == custom_registry
 
 
 def test_analysis_service_uses_default_registry_when_none_provided(app_config, mock_credential):
-    """Test that AnalysisService uses default registry when none provided"""
-    from services.analysis_provider_registry import PROVIDER_REGISTRY
+    """Test that AnalysisModelClient uses default registry when none provided"""
+    from analysis.model_client import PROVIDER_REGISTRY
     
-    service = AnalysisService(config=app_config, credential=mock_credential)
+    service = AnalysisModelClient(config=app_config, credential=mock_credential)
     
     # Should use default registry
     assert service.provider_registry == PROVIDER_REGISTRY
@@ -86,15 +86,15 @@ def test_analysis_service_uses_default_registry_when_none_provided(app_config, m
 
 def test_analysis_service_get_supported_providers_returns_registry_keys(app_config, mock_credential):
     """Test that get_supported_providers() returns list of provider names"""
-    from services.analysis_providers.responses_provider import ResponsesProvider
-    from services.analysis_providers.chat_completions_provider import ChatCompletionsProvider
+    from analysis.providers.responses import ResponsesProvider
+    from analysis.providers.chat_completions import ChatCompletionsProvider
     
     custom_registry = {
         "responses": ResponsesProvider,
         "chat_completions": ChatCompletionsProvider,
     }
     
-    service = AnalysisService(config=app_config, credential=mock_credential, provider_registry=custom_registry)
+    service = AnalysisModelClient(config=app_config, credential=mock_credential, provider_registry=custom_registry)
     
     supported = service.get_supported_providers()
     assert isinstance(supported, list)
@@ -112,8 +112,8 @@ def test_analysis_service_prefers_explicit_provider_over_prompt(monkeypatch, app
     app_config.default_analysis_provider = "responses"
     
     # Mock the provider classes in the registry
-    from services.analysis_providers.responses_provider import ResponsesProvider
-    from services.analysis_providers.chat_completions_provider import ChatCompletionsProvider
+    from analysis.providers.responses import ResponsesProvider
+    from analysis.providers.chat_completions import ChatCompletionsProvider
     
     mock_responses = Mock()
     mock_responses.analyze.return_value = "Response from responses provider"
@@ -127,7 +127,7 @@ def test_analysis_service_prefers_explicit_provider_over_prompt(monkeypatch, app
         "chat_completions": Mock(return_value=mock_chat),
     }
     
-    service = AnalysisService(config=app_config, credential=mock_credential, provider_registry=custom_registry)
+    service = AnalysisModelClient(config=app_config, credential=mock_credential, provider_registry=custom_registry)
     
     # Simulate prompt metadata requesting "responses" but explicit arg says "chat_completions"
     # (In real usage, prompt_provider would come from Cosmos)
@@ -160,7 +160,7 @@ def test_analysis_service_prefers_prompt_provider_over_config(monkeypatch, app_c
         "chat_completions": Mock(return_value=mock_chat),
     }
     
-    service = AnalysisService(config=app_config, credential=mock_credential, provider_registry=custom_registry)
+    service = AnalysisModelClient(config=app_config, credential=mock_credential, provider_registry=custom_registry)
     
     # This test simulates the case where function_app extracts provider from prompt metadata
     # and passes it as provider_name argument. To test precedence properly, we'd need to
@@ -195,7 +195,7 @@ def test_analysis_service_uses_config_default_when_no_override(monkeypatch, app_
         "chat_completions": Mock(return_value=mock_chat),
     }
     
-    service = AnalysisService(config=app_config, credential=mock_credential, provider_registry=custom_registry)
+    service = AnalysisModelClient(config=app_config, credential=mock_credential, provider_registry=custom_registry)
     
     # No provider_name argument - should use config default
     result = service.analyze_conversation(
@@ -210,8 +210,8 @@ def test_analysis_service_uses_config_default_when_no_override(monkeypatch, app_
 
 
 def test_analysis_service_raises_on_unknown_provider(app_config, mock_credential):
-    """Test that AnalysisService raises ValueError for unknown provider names"""
-    service = AnalysisService(config=app_config, credential=mock_credential)
+    """Test that AnalysisModelClient raises ValueError for unknown provider names"""
+    service = AnalysisModelClient(config=app_config, credential=mock_credential)
     
     with pytest.raises(ValueError, match="Unknown analysis provider: nonexistent"):
         service.analyze_conversation(
@@ -223,7 +223,7 @@ def test_analysis_service_raises_on_unknown_provider(app_config, mock_credential
 
 def test_analysis_service_logs_selected_provider(monkeypatch, app_config, mock_credential):
     """Test that selected provider is logged as a structured event."""
-    import services.analysis_service as analysis_service_module
+    import analysis.model_client as analysis_service_module
 
     # Create a proper mock class that has __name__
     class MockResponsesProvider:
@@ -241,7 +241,7 @@ def test_analysis_service_logs_selected_provider(monkeypatch, app_config, mock_c
     logger = Mock()
     monkeypatch.setattr(analysis_service_module, "logger", logger)
     
-    service = AnalysisService(config=app_config, credential=mock_credential, provider_registry=custom_registry)
+    service = AnalysisModelClient(config=app_config, credential=mock_credential, provider_registry=custom_registry)
     
     service.analyze_conversation(
         conversation="Test",
@@ -270,7 +270,7 @@ def test_get_provider_reuses_instance_for_separate_requests(monkeypatch, app_con
         "responses": mock_provider_class,
     }
     
-    service = AnalysisService(config=app_config, credential=mock_credential, provider_registry=custom_registry)
+    service = AnalysisModelClient(config=app_config, credential=mock_credential, provider_registry=custom_registry)
     
     # Call analyze twice
     service.analyze_conversation("Test 1", {}, provider_name="responses")
@@ -292,7 +292,7 @@ def test_get_provider_passes_config_and_credential(monkeypatch, app_config, mock
         "responses": mock_provider_class,
     }
     
-    service = AnalysisService(config=app_config, credential=mock_credential, provider_registry=custom_registry)
+    service = AnalysisModelClient(config=app_config, credential=mock_credential, provider_registry=custom_registry)
     service.analyze_conversation("Test", {}, provider_name="responses")
     
     # Provider should be instantiated with config and credential

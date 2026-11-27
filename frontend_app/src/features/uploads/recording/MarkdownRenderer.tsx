@@ -3,25 +3,40 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "@/lib/utils";
 
+export interface SourceNavigation {
+  files: ReadonlyArray<{ id: string; source_id: string }>;
+  open: (id: string) => void;
+}
+
 interface MarkdownRendererProps {
+  sourceNavigation?: SourceNavigation;
   content: string;
   className?: string;
 }
 
-export function MarkdownRenderer({ content, className }: MarkdownRendererProps) {
+export function MarkdownRenderer({ content, className, sourceNavigation }: MarkdownRendererProps) {
+  // Markdown shortcut references resolve existing [D1] markers without rewriting the saved brief.
+  const references = sourceNavigation?.files.map((file) => `[${file.source_id}]: #source-${file.id}`).join("\n");
   return (
     <div className={cn("text-foreground max-w-none", className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          a: ({ node, ...props }) => (
+          a: ({ node, ...props }) => {
+            const source = sourceNavigation?.files.find((file) => props.href === `#source-${file.id}`);
+            if (source && sourceNavigation) {
+              return <button type="button" className="text-primary underline" aria-label={`Open source ${source.source_id}`}
+                onClick={() => sourceNavigation.open(source.id)}>[{source.source_id}]</button>;
+            }
+            return (
             <a 
               target="_blank" 
               rel="noopener noreferrer" 
               className="text-primary hover:underline font-medium decoration-primary/30 underline-offset-4 transition-colors"
               {...props} 
             />
-          ),
+            );
+          },
           code: ({ node, className: codeClassName, ...props }) => {
             const hasLang = /language-(\w+)/.exec(codeClassName || "");
             return hasLang ? (
@@ -111,7 +126,7 @@ export function MarkdownRenderer({ content, className }: MarkdownRendererProps) 
           ),
         }}
       >
-        {content}
+        {references ? content + "\n\n" + references : content}
       </ReactMarkdown>
     </div>
   );

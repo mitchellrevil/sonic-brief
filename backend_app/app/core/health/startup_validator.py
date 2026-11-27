@@ -353,7 +353,6 @@ class StartupValidator:
             "auth",
             "jobs",
             "analytics",
-            "user_sessions",
             "audit_logs"
         ]
         

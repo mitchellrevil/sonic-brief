@@ -1,13 +1,20 @@
 import pytest
 import pytest_asyncio
 import asyncio
+import hashlib
 import io
 import os
+from types import SimpleNamespace
 from unittest.mock import MagicMock, AsyncMock, patch, PropertyMock
 from datetime import datetime, timedelta, timezone
 from app.services.storage.blob_service import StorageService, _sas_url_cache
 from app.core.config import AppConfig
-from azure.core.exceptions import ResourceNotFoundError, AzureError
+from azure.core.exceptions import (
+    AzureError,
+    ResourceExistsError,
+    ResourceModifiedError,
+    ResourceNotFoundError,
+)
 
 @pytest.fixture
 def mock_config():
@@ -327,6 +334,48 @@ class TestUpload:
         with pytest.raises(AzureError):
             await storage_service.upload_file("path", "file")
 
+    @pytest.mark.parametrize("stored_bytes_match", [True, False])
+    async def test_stable_upload_never_overwrites_and_checks_existing_bytes(
+        self, storage_service, stored_bytes_match
+    ):
+        content = b"validated server-owned bytes"
+        content_hash = hashlib.sha256(content).hexdigest()
+        mock_blob = MagicMock()
+        mock_blob.upload_blob = AsyncMock(
+            side_effect=ResourceExistsError("already exists")
+        )
+        mock_blob.get_blob_properties = AsyncMock(
+            return_value=SimpleNamespace(
+                metadata={"sha256": content_hash if stored_bytes_match else "other"}
+            )
+        )
+        mock_blob.url = "https://test.blob.core.windows.net/recordings/direct-completions/id/file.wav"
+        storage_service.blob_service_client.get_container_client.return_value.get_blob_client.return_value = mock_blob
+
+        with patch("builtins.open", new_callable=MagicMock) as mock_open:
+            mock_open.return_value.__enter__.return_value.read.return_value = content
+            if stored_bytes_match:
+                result = await storage_service.upload_file(
+                    "validated.wav",
+                    "file.wav",
+                    stable_blob_name="direct-completions/id/file.wav",
+                )
+                assert result == mock_blob.url
+            else:
+                with pytest.raises(ResourceModifiedError):
+                    await storage_service.upload_file(
+                        "validated.wav",
+                        "file.wav",
+                        stable_blob_name="direct-completions/id/file.wav",
+                    )
+
+        mock_blob.upload_blob.assert_awaited_once_with(
+            content,
+            overwrite=False,
+            metadata={"sha256": content_hash},
+        )
+        mock_blob.get_blob_properties.assert_awaited_once()
+
     async def test_generate_and_upload_docx(self, storage_service):
         mock_container = MagicMock()
         mock_blob = MagicMock()
@@ -384,6 +433,36 @@ class TestUpload:
 
 @pytest.mark.asyncio
 class TestStream:
+    async def test_delete_blob_decodes_blob_path_and_ignores_sas(self, storage_service):
+        blob_client = AsyncMock()
+        container_client = storage_service.blob_service_client.get_container_client.return_value
+        container_client.get_blob_client.return_value = blob_client
+
+        await storage_service.delete_blob(
+            "https://test.blob.core.windows.net/recordings/folder%20one/audio%20file.wav?sig=token"
+        )
+
+        storage_service.blob_service_client.get_container_client.assert_called_once_with(
+            "recordings"
+        )
+        container_client.get_blob_client.assert_called_once_with(
+            "folder one/audio file.wav"
+        )
+        blob_client.delete_blob.assert_awaited_once_with(delete_snapshots="include")
+
+    async def test_delete_blob_is_idempotent_when_missing(self, storage_service):
+        blob_client = AsyncMock()
+        blob_client.delete_blob.side_effect = ResourceNotFoundError("Not found")
+        storage_service.blob_service_client.get_container_client.return_value.get_blob_client.return_value = blob_client
+
+        await storage_service.delete_blob(
+            "https://test.blob.core.windows.net/recordings/audio.wav"
+        )
+
+    async def test_delete_blob_rejects_invalid_url(self, storage_service):
+        with pytest.raises(ValueError):
+            await storage_service.delete_blob("invalid-url")
+
     async def test_stream_blob_content(self, storage_service):
         blob_url = "https://test.blob.core.windows.net/recordings/blob.txt"
         
@@ -406,6 +485,34 @@ class TestStream:
                 chunks.append(chunk)
             
             assert chunks == [b"chunk1", b"chunk2"]
+
+    async def test_stream_blob_content_uses_conditional_etag(self, storage_service):
+        from azure.core import MatchConditions
+
+        blob_url = "https://test.blob.core.windows.net/recordings/blob.txt"
+        mock_blob_client = AsyncMock()
+        mock_blob_client.__aenter__.return_value = mock_blob_client
+        mock_blob_client.__aexit__.return_value = None
+        mock_downloader = MagicMock()
+
+        async def async_iter():
+            yield b"snapshot"
+
+        mock_downloader.chunks.return_value = async_iter()
+        mock_blob_client.download_blob.return_value = mock_downloader
+
+        with patch("app.services.storage.blob_service.BlobClient", return_value=mock_blob_client):
+            chunks = [
+                chunk
+                async for chunk in storage_service.stream_blob_content(
+                    blob_url, etag='"version-1"'
+                )
+            ]
+
+        assert chunks == [b"snapshot"]
+        mock_blob_client.download_blob.assert_awaited_once_with(
+            etag='"version-1"', match_condition=MatchConditions.IfNotModified
+        )
 
     async def test_stream_blob_content_invalid_url(self, storage_service):
         with pytest.raises(ValueError):
@@ -546,3 +653,24 @@ class TestSetBlobMetadata:
         # Verify the last call had the updated metadata
         last_call = mock_blob.set_blob_metadata.call_args_list[-1]
         assert last_call[0][0] == updated_metadata
+
+
+@pytest.mark.asyncio
+async def test_delegation_key_refreshes_before_requested_sas_outlives_key(storage_service):
+    now = datetime.now(timezone.utc)
+    storage_service.credential = object()
+    storage_service._user_delegation_key = "old-key"
+    storage_service._user_delegation_key_expiration = now + timedelta(minutes=10)
+    storage_service.blob_service_client.get_user_delegation_key = AsyncMock(return_value="fresh-key")
+    key = await storage_service._get_user_delegation_key(now, required_expiry=now + timedelta(hours=1))
+    assert key == "fresh-key"
+    storage_service.blob_service_client.get_user_delegation_key.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_upload_sas_never_outlives_fixed_session(storage_service):
+    deadline = datetime.now(timezone.utc) + timedelta(minutes=15)
+    with patch("app.services.storage.blob_service.generate_blob_sas", return_value="token") as mint:
+        result = await storage_service.generate_upload_sas("clip.wav", "owner", blob_name="direct/owner/fixed/clip.wav", session_expiry=deadline)
+    assert mint.call_args.kwargs["expiry"] == deadline
+    assert result["blob_name"] == "direct/owner/fixed/clip.wav"

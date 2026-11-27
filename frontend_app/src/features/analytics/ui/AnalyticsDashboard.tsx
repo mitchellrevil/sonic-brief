@@ -29,12 +29,12 @@ import {
   exportPromptAnalyticsCSV,
   exportSystemAnalyticsCSV,
 } from "@/features/analytics/data/api";
+import { ActivityDashboard } from "@/features/analytics/ui/ActivityDashboard";
 import { AddUserToBusinessUnitDialog } from "@/features/analytics/ui/AddUserToBusinessUnitDialog";
 import { buildAnalyticsInsights } from "@/features/analytics/ui/analytics-insights";
 import { AnalyticsChart } from "@/features/analytics/ui/AnalyticsChart";
 import { useAnalyticsData } from "@/features/analytics/ui/hooks/useAnalyticsData";
 import { RecentJobsCard } from "@/features/analytics/ui/RecentJobsCard";
-import { SessionsDashboard } from "@/features/analytics/ui/SessionsDashboard";
 import { UserAdoptionBoard } from "@/features/analytics/ui/UserAdoptionBoard";
 import { useBreadcrumbs } from "@/hooks/useBreadcrumbs";
 
@@ -97,7 +97,14 @@ export function AnalyticsDashboard() {
   } = useAnalyticsData();
 
   const canViewExtendedAnalytics = isAdmin || isEditor;
-  const canViewSessionAnalytics = isAdmin;
+  const canViewActivity = isAdmin;
+  const canViewAdoption = isAdmin;
+  const [selectedTab, setSelectedTab] = useState("overview");
+  const activeTab =
+    (selectedTab === "activity" && !canViewActivity) ||
+    (selectedTab === "overview" && !canViewAdoption)
+      ? "jobs"
+      : selectedTab;
 
   const [isExportingCSV, setIsExportingCSV] = useState(false);
   const [isExportingPrompts, setIsExportingPrompts] = useState(false);
@@ -295,15 +302,17 @@ export function AnalyticsDashboard() {
                 </div>
 
                 <div className="content-xl:ml-auto content-xl:flex-nowrap flex flex-wrap items-center gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={handleExportCSV}
-                    disabled={isExportingCSV}
-                    className="h-9 rounded-lg"
-                  >
-                    <Download className="mr-2 h-4 w-4" />
-                    {isExportingCSV ? "Exporting" : "Export CSV"}
-                  </Button>
+                  {activeTab !== "activity" && (
+                    <Button
+                      variant="outline"
+                      onClick={handleExportCSV}
+                      disabled={isExportingCSV}
+                      className="h-9 rounded-lg"
+                    >
+                      <Download className="mr-2 h-4 w-4" />
+                      {isExportingCSV ? "Exporting" : "Export CSV"}
+                    </Button>
+                  )}
 
                   {isEditor && editorBusinessUnitIds.length > 0 ? (
                     <AddUserToBusinessUnitDialog
@@ -316,7 +325,7 @@ export function AnalyticsDashboard() {
             </CardContent>
           </Card>
 
-          {isMockData && (
+          {activeTab !== "activity" && isMockData && (
             <Alert className="border-chart-4/30 bg-chart-4/10 text-foreground">
               <AlertTriangle className="h-4 w-4" />
               <AlertTitle>Demo data active</AlertTitle>
@@ -329,7 +338,8 @@ export function AnalyticsDashboard() {
             </Alert>
           )}
 
-          {!isMockData &&
+          {activeTab !== "activity" &&
+            !isMockData &&
             (systemAnalytics?.analytics.total_jobs ?? 0) === 0 &&
             hasHistoricalData &&
             latestAvailableTimestamp && (
@@ -348,26 +358,34 @@ export function AnalyticsDashboard() {
               </Alert>
             )}
 
-          <section className="border-border/70 bg-card grid grid-cols-2 overflow-hidden rounded-lg border shadow-sm min-[540px]:grid-cols-4">
-            {overviewCards.map((card) => (
-              <SummaryCard
-                key={card.label}
-                icon={card.icon}
-                label={card.label}
-                value={card.value}
-                caption={card.caption}
-              />
-            ))}
-          </section>
+          {activeTab !== "activity" && (
+            <section className="border-border/70 bg-card grid grid-cols-2 overflow-hidden rounded-lg border shadow-sm min-[540px]:grid-cols-4">
+              {overviewCards.map((card) => (
+                <SummaryCard
+                  key={card.label}
+                  icon={card.icon}
+                  label={card.label}
+                  value={card.value}
+                  caption={card.caption}
+                />
+              ))}
+            </section>
+          )}
 
-          <Tabs defaultValue="overview" className="space-y-3">
+          <Tabs
+            value={activeTab}
+            onValueChange={setSelectedTab}
+            className="space-y-3"
+          >
             <TabsList className="border-border/70 bg-muted/70 h-auto w-full justify-start gap-1 overflow-x-auto rounded-xl border p-1 shadow-sm">
-              <TabsTrigger
-                value="overview"
-                className="rounded-lg px-3 py-2 text-sm"
-              >
-                Overview
-              </TabsTrigger>
+              {canViewAdoption ? (
+                <TabsTrigger
+                  value="overview"
+                  className="rounded-lg px-3 py-2 text-sm"
+                >
+                  Overview
+                </TabsTrigger>
+              ) : null}
               <TabsTrigger
                 value="jobs"
                 className="rounded-lg px-3 py-2 text-sm"
@@ -390,23 +408,25 @@ export function AnalyticsDashboard() {
                   Recent
                 </TabsTrigger>
               ) : null}
-              {canViewSessionAnalytics ? (
+              {canViewActivity ? (
                 <TabsTrigger
-                  value="session-data"
+                  value="activity"
                   className="rounded-lg px-3 py-2 text-sm"
                 >
-                  Sessions
+                  Activity
                 </TabsTrigger>
               ) : null}
             </TabsList>
-            <TabsContent value="overview" className="mt-0">
-              <div className="space-y-4">
-                <UserAdoptionBoard
-                  systemAnalytics={systemAnalytics}
-                  analyticsLoading={analyticsLoading}
-                />
-              </div>
-            </TabsContent>
+            {canViewAdoption ? (
+              <TabsContent value="overview" className="mt-0">
+                <div className="space-y-4">
+                  <UserAdoptionBoard
+                    systemAnalytics={systemAnalytics}
+                    analyticsLoading={analyticsLoading}
+                  />
+                </div>
+              </TabsContent>
+            ) : null}
 
             <TabsContent value="jobs" className="mt-0">
               <Card className="border-border/80 bg-card overflow-hidden rounded-[24px] border shadow-sm">
@@ -443,9 +463,13 @@ export function AnalyticsDashboard() {
               </TabsContent>
             ) : null}
 
-            {canViewSessionAnalytics ? (
-              <TabsContent value="session-data" className="mt-0">
-                <SessionsDashboard />
+            {canViewActivity ? (
+              <TabsContent value="activity" className="mt-0">
+                <ActivityDashboard
+                  days={Number(analyticsPeriod)}
+                  businessUnitId={effectiveBusinessUnitId}
+                  isAdmin={isAdmin}
+                />
               </TabsContent>
             ) : null}
           </Tabs>

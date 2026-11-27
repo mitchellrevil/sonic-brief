@@ -1,11 +1,10 @@
-import { useQuery, useQueryClient  } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { Activity, Clock, FileText, Users } from 'lucide-react';
-import type { PaginatedUsersResponse } from '@/features/users/data/api';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { getSystemAnalytics } from '@/features/analytics/data/api';
-import { getUsersTotalQuery } from '@/features/users/data/queries';
+import { useUserDirectoryTotal } from '@/features/users';
 import { MotionList, MotionListItem } from '@/components/ui/motion-list';
 
 
@@ -89,33 +88,20 @@ export function UserStats({ periodDays = 30, businessUnitId = null, className = 
     retry: 2,
   });
 
-  // Fetch total users via shared users total query (deduped across app)
-  const queryClient = useQueryClient();
-  const baseUsersTotalOptions = getUsersTotalQuery(businessUnitId || undefined);
-
-  // If there's already cached total data for this key, avoid fetching again.
-  const cachedData = queryClient.getQueryData<PaginatedUsersResponse>(baseUsersTotalOptions.queryKey);
-  const cachedTotal = cachedData?.total;
   const hasOverviewTotal = (systemAnalytics?.analytics.overview?.total_users ?? 0) > 0;
   const hasAnalyticsTotal = (systemAnalytics?.analytics.total_users ?? 0) > 0;
-
-  // Only fetch paginated total if no cached/analytics/overview total exists
-  const usersTotalQueryOptions = {
-    ...baseUsersTotalOptions,
-    enabled: !(hasOverviewTotal || hasAnalyticsTotal || (cachedTotal != null)),
-  };
 
   const {
     data: usersPage,
     isLoading: usersPageLoading,
     isError: usersPageError,
-  } = useQuery(usersTotalQueryOptions as any);
+  } = useUserDirectoryTotal(businessUnitId || undefined, hasOverviewTotal || hasAnalyticsTotal);
 
 
 
   // Prefer paginated users total when available (most authoritative for user management), then analytics.overview, then analytics.total_users
   const computedTotal = (() => {
-    const paginated = (usersPage as any)?.total;
+    const paginated = usersPage?.total;
     const overview = systemAnalytics?.analytics.overview?.total_users;
     const analyticsTotal = systemAnalytics?.analytics.total_users;
 
@@ -135,7 +121,7 @@ export function UserStats({ periodDays = 30, businessUnitId = null, className = 
 
   const stats = {
     totalUsers: totalUsersCount,
-    activeUsers: systemAnalytics?.analytics.active_users ?? 0,
+    activeUsers: systemAnalytics?.analytics.active_users ?? "Unknown",
     totalJobs: systemAnalytics?.analytics.total_jobs ?? 0,
     totalMinutes: systemAnalytics?.analytics.total_minutes ?? 0,
   }; 
@@ -169,7 +155,7 @@ export function UserStats({ periodDays = 30, businessUnitId = null, className = 
           icon={<Activity className="h-4 w-4" />}
           title="Active Users"
           value={stats.activeUsers}
-          subtitle={`Last ${periodDays} day${periodDays !== 1 ? 's' : ''}`}
+          subtitle="Observed meaningful activity in the last 24 hours"
           isLoading={analyticsLoading}
         />
       </MotionListItem>

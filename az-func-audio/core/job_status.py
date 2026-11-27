@@ -16,7 +16,7 @@ class JobStatus:
     Canonical job status constants.
     
     LIFECYCLE:
-    1. UPLOADED - Job created, waiting for processing
+    1. QUEUED - Upload accepted, waiting for processing (UPLOADED is legacy)
     2. TRANSCRIBING - Audio transcription or text extraction in progress  
     3. TRANSCRIBED - Transcription/text extraction complete, ready for analysis
     4. ANALYSING - AI analysis in progress
@@ -27,6 +27,7 @@ class JobStatus:
     
     # Lifecycle statuses
     UPLOADED = "uploaded"
+    QUEUED = "queued"
     TRANSCRIBING = "transcribing"
     TRANSCRIBED = "transcribed"
     ANALYSING = "analysing"
@@ -39,6 +40,7 @@ class JobStatus:
         """Return all valid job statuses."""
         return {
             cls.UPLOADED,
+            cls.QUEUED,
             cls.TRANSCRIBING,
             cls.TRANSCRIBED,
             cls.ANALYSING,

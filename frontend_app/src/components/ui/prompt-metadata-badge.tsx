@@ -2,7 +2,7 @@ import type { PromptMetadata } from "@/shared/data/templates";
 import {
   PROMPT_METADATA_BADGE_LABELS,
   normalizePromptMetadata,
-} from "@/features/prompt-management/lib/prompt-metadata";
+} from "@/shared/data/templates/prompt-metadata";
 import { cn } from "@/lib/utils";
 
 interface PromptMetadataBadgeProps {

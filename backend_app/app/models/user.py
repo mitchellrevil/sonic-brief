@@ -22,6 +22,8 @@ class User(BaseModel):
     permission: PermissionLevel = PermissionLevel.USER
     is_active: bool = True
     favourite_prompt_ids: list[str] = Field(default_factory=list)
+    editor_usage_agreement_accepted: bool = False
+    editor_usage_agreement_accepted_at: Optional[datetime] = None
     last_login: Optional[datetime] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

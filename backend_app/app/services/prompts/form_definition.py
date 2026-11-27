@@ -36,6 +36,10 @@ def validate_form_definition(sections: list[dict[str, Any]]) -> None:
                 raise ValueError(f"{location}: unsupported field type")
             if "required" in field and not isinstance(field["required"], bool):
                 raise ValueError(f"{location}: required must be true or false")
+            if "transcription_hint" in field and not isinstance(field["transcription_hint"], bool):
+                raise ValueError(f"{location}: transcription_hint must be true or false")
+            if field.get("transcription_hint") and kind not in {"text", "textarea"}:
+                raise ValueError(f"{location}: transcription hints require a short or long answer")
             options = field.get("options") or []
             if kind == "select":
                 if isinstance(options, str):

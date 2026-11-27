@@ -1,4 +1,4 @@
-from services.analysis_providers.responses_provider import ResponsesProvider
+from analysis.providers.responses import ResponsesProvider
 
 
 def test_split_context_with_new_terminology():

@@ -5,13 +5,15 @@ from typing import Any
 
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from ...core.errors.domain import PermissionError, ResourceNotFoundError
+from ...core.errors.domain import PermissionError, ResourceNotFoundError, ValidationError
 from ...schemas.job_analysis import ChatMessage, ReprocessRequest
 from .job_analysis_chat_service import JobAnalysisChatService
 from .job_chat_history_service import JobChatHistoryService
 from .job_permissions import check_job_access
 from .job_reprocess_service import JobReprocessService
 from .job_service import JobService
+from ..prompts.prompt_catalog import PromptCatalog
+from ..uploads.upload_workflow_service import validate_prompt_template_usage
 
 
 STREAM_HEADERS = {
@@ -34,11 +36,13 @@ class JobAnalysisWorkflowService:
         chat_history_service: JobChatHistoryService,
         job_service: JobService,
         reprocess_service: JobReprocessService,
+        prompt_catalog: PromptCatalog,
     ) -> None:
         self.chat_service = chat_service
         self.chat_history_service = chat_history_service
         self.job_service = job_service
         self.reprocess_service = reprocess_service
+        self.prompt_catalog = prompt_catalog
 
     def stream_analysis_chat(
         self,
@@ -138,6 +142,22 @@ class JobAnalysisWorkflowService:
 
         if not check_job_access(job, current_user, "edit"):
             raise PermissionError("Access denied to job")
+
+        if job.get("status") in {"failed", "error"}:
+            raise ValidationError("Use the job recovery action to retry a failed job where supported.")
+
+        effective_subcategory_id = (
+            request.prompt_subcategory_id or job.get("prompt_subcategory_id")
+        )
+        effective_category_id = request.prompt_category_id or job.get(
+            "prompt_category_id"
+        )
+        await validate_prompt_template_usage(
+            prompt_catalog=self.prompt_catalog,
+            current_user=current_user,
+            prompt_subcategory_id=effective_subcategory_id,
+            prompt_category_id=effective_category_id,
+        )
 
         result = await self.reprocess_service.reprocess_job_analysis(
             job_id=job_id,

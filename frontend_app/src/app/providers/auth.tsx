@@ -1,17 +1,16 @@
 import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { authSessionQueryKey } from "@/features/auth/data/queries";
-import { subscribeToAuthSessionInvalidated } from "@/features/auth/lib/auth-events";
-import { clearClientSessionState } from "@/features/auth/lib/auth-storage";
+import { authSessionQueryKey } from "@/shared/session/data/queries";
+import { subscribeToAuthSessionInvalidated } from "@/shared/session/lib/auth-events";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
 
   useEffect(() => {
     return subscribeToAuthSessionInvalidated(() => {
-      void queryClient.cancelQueries();
-      void clearClientSessionState();
+      // The session policy clears identity before notifying subscribers.
+      queryClient.cancelQueries().catch(() => undefined);
       queryClient.removeQueries({
         predicate: (query) => query.queryKey[0] !== "auth",
       });

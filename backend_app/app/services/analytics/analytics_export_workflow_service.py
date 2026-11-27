@@ -105,7 +105,7 @@ class AnalyticsExportWorkflowService:
         business_unit_ids = _resolve_export_business_units(current_user, None)
         filters = export_request.get("filters") if export_request else None
         timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-        filename = f"community-brief-users-{timestamp}.csv"
+        filename = f"sonic-brief-users-{timestamp}.csv"
         return StreamingResponse(
             self.export_service.stream_users_csv(filters, business_unit_ids=business_unit_ids),
             media_type="text/csv",

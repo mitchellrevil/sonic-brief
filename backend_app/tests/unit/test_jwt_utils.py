@@ -31,7 +31,7 @@ class TestDecodeToken:
     def test_decodes_valid_token(self, mock_config):
         """Given a valid token, when decoding, then returns payload."""
         from app.utils.jwt_utils import decode_token
-        from jose import jwt
+        import jwt
 
         token = jwt.encode(
             {
@@ -56,11 +56,25 @@ class TestDecodeToken:
         
         with pytest.raises(TokenDecodeError):
             decode_token(invalid_token, mock_config)
+
+    @pytest.mark.parametrize("algorithm", ["none", "HS384"])
+    def test_rejects_unconfigured_signing_algorithm(self, mock_config, algorithm):
+        import jwt
+        from app.utils.jwt_utils import decode_token, TokenDecodeError
+
+        token = jwt.encode(
+            {"sub": "user-123"},
+            None if algorithm == "none" else mock_config.jwt_secret_key,
+            algorithm=algorithm,
+        )
+
+        with pytest.raises(TokenDecodeError):
+            decode_token(token, mock_config)
     
     def test_raises_error_for_wrong_secret(self, mock_config):
         """Given a token signed with different secret, when decoding, then raises error."""
         from app.utils.jwt_utils import decode_token, TokenDecodeError
-        from jose import jwt
+        import jwt
         
         # Create token with different secret
         wrong_secret_token = jwt.encode(
@@ -76,7 +90,7 @@ class TestDecodeToken:
     def test_raises_error_for_expired_token(self, mock_config):
         """Given an expired token, when decoding, then raises TokenDecodeError."""
         from app.utils.jwt_utils import decode_token, TokenDecodeError
-        from jose import jwt
+        import jwt
         
         # Create already-expired token
         expired_token = jwt.encode(

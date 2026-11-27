@@ -27,11 +27,10 @@ vi.mock("@tanstack/react-router", () => ({
 
 // Mock the toast hook
 const mockToast = vi.fn();
-vi.mock("@/components/ui/use-toast", () => ({
-  useToast: () => ({
-    toast: mockToast,
-  }),
-}));
+vi.mock("sonner", () => ({ toast: {
+  success: (...args: Array<unknown>) => mockToast(...args),
+  error: (...args: Array<unknown>) => mockToast(...args),
+} }));
 
 // Mock dependent components and hooks
 vi.mock("@/components/ui/smart-breadcrumb", () => ({
@@ -56,7 +55,7 @@ vi.mock("@/components/ui/pagination", () => ({
   EnhancedPagination: () => <div data-testid="pagination" />,
 }));
 
-vi.mock("@/features/users/ui/UserSelect", () => ({
+vi.mock("@/features/users/selection", () => ({
   UserSelect: ({ value, onValueChange }: any) => (
     <select
       data-testid="user-select"
@@ -214,13 +213,7 @@ describe("AdminAllJobsPage", () => {
       await user.click(await openRetryAction(user));
 
       await waitFor(() => {
-        expect(mockToast).toHaveBeenCalledWith(
-          expect.objectContaining({
-            title: "Success",
-            description: "Retry scheduled successfully",
-            variant: "default",
-          }),
-        );
+        expect(mockToast).toHaveBeenCalledExactlyOnceWith("Retry scheduled successfully");
       });
     });
 

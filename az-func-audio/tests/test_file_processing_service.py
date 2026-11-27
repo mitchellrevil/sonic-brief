@@ -4,7 +4,31 @@ import tempfile
 import pytest
 from unittest.mock import Mock
 
-from services.file_processing_service import FileProcessingService
+from transcripts.documents import DocumentTextExtractor
+
+
+@pytest.mark.unit
+class TestFileProcessingServicePdfExtraction:
+    def test_extracts_text_in_page_order_and_skips_blank_pages(self, file_processing_service):
+        from reportlab.pdfgen.canvas import Canvas
+
+        buffer = io.BytesIO()
+        document = Canvas(buffer)
+        document.drawString(72, 720, "First page")
+        document.showPage()
+        document.showPage()
+        document.drawString(72, 720, "Last page")
+        document.save()
+
+        result = file_processing_service._extract_pdf_text(buffer.getvalue())
+
+        assert result.strip() == "First page\n\n\nLast page"
+
+    def test_rejects_malformed_pdf(self, file_processing_service):
+        from pypdf.errors import PdfReadError
+
+        with pytest.raises(PdfReadError):
+            file_processing_service._extract_pdf_text(b"not a PDF")
 
 
 @pytest.mark.unit
@@ -32,8 +56,8 @@ class TestFileProcessingServiceDocxExtraction:
         def fake_document(_):
             raise RuntimeError("simulated python-docx failure")
 
-        monkeypatch.setattr('services.file_processing_service.Document', fake_document)
-        monkeypatch.setattr('services.file_processing_service.docx2txt', Mock(process=Mock(return_value="fallback text")))
+        monkeypatch.setattr('transcripts.documents.Document', fake_document)
+        monkeypatch.setattr('transcripts.documents.docx2txt', Mock(process=Mock(return_value="fallback text")))
 
         # Any bytes will do since we're mocking the processing
         result = file_processing_service._extract_docx_text(b"fake-docx-bytes")
@@ -41,13 +65,13 @@ class TestFileProcessingServiceDocxExtraction:
 
     def test_extract_docx_text_handles_unlink_errors(self, monkeypatch, file_processing_service):
         # Simulate python-docx failing, docx2txt succeeds, but os.unlink raises PermissionError
-        monkeypatch.setattr('services.file_processing_service.Document', lambda _: (_ for _ in ()).throw(RuntimeError("simulated python-docx failure")))
-        monkeypatch.setattr('services.file_processing_service.docx2txt', Mock(process=Mock(return_value="fallback text")))
+        monkeypatch.setattr('transcripts.documents.Document', lambda _: (_ for _ in ()).throw(RuntimeError("simulated python-docx failure")))
+        monkeypatch.setattr('transcripts.documents.docx2txt', Mock(process=Mock(return_value="fallback text")))
 
         def fake_unlink(path):
             raise PermissionError("simulated unlink failure")
         # Patch only in module namespace so we can simulate unlink raising
-        monkeypatch.setattr('services.file_processing_service.os.unlink', fake_unlink)
+        monkeypatch.setattr('transcripts.documents.os.unlink', fake_unlink)
 
         result = file_processing_service._extract_docx_text(b"fake-docx-bytes")
         assert result == "fallback text"
@@ -97,3 +121,10 @@ WEBVTT
         assert "Hello from the first segment." in result
         assert "--- Bob ---" in result
         assert "Hello from the second segment." in result
+
+    def test_preserves_named_voice_annotations_with_classes(self, file_processing_service):
+        content = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v.meeting.speaker Alex>Hello</v>"
+        result = file_processing_service._process_vtt_content(content)
+        assert "--- Alex ---" in result
+        assert "Hello" in result
+        assert "<v" not in result

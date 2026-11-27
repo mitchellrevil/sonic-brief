@@ -1,9 +1,9 @@
 // Permission-based React Hook - Pure permission level system
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import type { AuthSessionUser } from "@/features/auth/data/types";
-import { getAuthSessionQuery } from "@/features/auth/data/queries";
-import { useAuthSession } from "@/features/auth/hooks/useAuthSession";
+import type { AuthSessionUser } from "@/shared/session/data/types";
+import { getAuthSessionQuery } from "@/shared/session/data/queries";
+import { useAuthSession } from "@/shared/session/hooks/useAuthSession";
 import { getPermissionStats, getUserPermissions, getUsersByPermission, updateUserPermissionApi } from "@/shared/data/permissions/api";
 import { 
   PermissionLevel,

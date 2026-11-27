@@ -2,20 +2,20 @@ import React, { memo } from "react";
 import {
   AlertCircle,
   ChevronDown,
-  Download,
   Loader2,
   Pause,
   Play,
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { SourceFileCard } from "./SourceFileCard";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardContent } from "@/components/ui/card";
 import { MotionDiv } from "@/components/ui/motion";
 import { Slider } from "@/components/ui/slider";
 import { useAudioPlayer } from "@/hooks/useAudioPlayer";
 import { formatDuration } from "@/lib/date-utils";
-import { TRANSITION, fadeInUp } from "@/lib/motion";
+import { TRANSITION } from "@/lib/motion";
 
 interface AudioPlayerCardProps {
   audioUrl?: string;
@@ -26,7 +26,7 @@ interface AudioPlayerCardProps {
     seekTo: ((time: number, shouldPlay?: boolean) => void) | null,
   ) => void;
   pendingSeek?: number | null;
-  isMobile: boolean;
+  navigation?: React.ReactNode;
 }
 
 export const AudioPlayerCard = memo(function AudioPlayerCardView({
@@ -36,7 +36,7 @@ export const AudioPlayerCard = memo(function AudioPlayerCardView({
   onDownload,
   onSeekToProvided,
   pendingSeek,
-  isMobile,
+  navigation,
 }: AudioPlayerCardProps) {
   const {
     audioRef,
@@ -88,16 +88,8 @@ export const AudioPlayerCard = memo(function AudioPlayerCardView({
   };
 
   return (
-    <MotionDiv variants={fadeInUp} initial="hidden" animate="visible" layout>
-      <Card className="border-border/50 bg-card/50 w-full backdrop-blur-sm">
-        <audio
-          ref={audioRef}
-          src={audioUrl}
-          preload="metadata"
-          className="hidden"
-        />
-
-        <CardHeader className="flex-row items-center gap-3 space-y-0 p-3 sm:p-4">
+    <SourceFileCard name={displayName} metadata={collapsedDuration} onDownload={onDownload}
+      navigation={navigation} leading={
           <Button
             size="icon"
             className="h-10 w-10 shrink-0 rounded-full bg-black text-white shadow-sm hover:bg-black/90"
@@ -113,25 +105,7 @@ export const AudioPlayerCard = memo(function AudioPlayerCardView({
               <Play className="h-4 w-4" />
             )}
           </Button>
-          <CardTitle className="flex min-w-0 flex-1 items-center gap-2 text-sm sm:text-base">
-            <span className="truncate" title={displayName}>
-              {displayName}
-            </span>
-          </CardTitle>
-          <span className="text-muted-foreground shrink-0 text-xs tabular-nums sm:text-sm">
-            {collapsedDuration}
-          </span>
-          {!isMobile && (
-            <Button
-              onClick={onDownload}
-              variant="secondary"
-              size="sm"
-              className="h-8 shrink-0 gap-2"
-            >
-              <Download className="h-4 w-4" />
-              <span className="hidden sm:inline">Download</span>
-            </Button>
-          )}
+      } action={
           <Button
             onClick={() => setIsExpanded((expanded) => !expanded)}
             variant="ghost"
@@ -146,7 +120,15 @@ export const AudioPlayerCard = memo(function AudioPlayerCardView({
               className={`h-4 w-4 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`}
             />
           </Button>
-        </CardHeader>
+      }>
+        <audio
+          ref={audioRef}
+          src={audioUrl}
+          preload="metadata"
+          className="hidden"
+        />
+
+
 
         <MotionDiv
           initial={false}
@@ -215,7 +197,6 @@ export const AudioPlayerCard = memo(function AudioPlayerCardView({
             )}
           </CardContent>
         </MotionDiv>
-      </Card>
-    </MotionDiv>
+    </SourceFileCard>
   );
 });

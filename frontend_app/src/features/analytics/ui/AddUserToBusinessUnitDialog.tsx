@@ -42,8 +42,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Button } from "@/components/ui/button";
-import { useUserSearch } from "@/features/users/data/hooks";
-import { usersKeys } from "@/features/users/data/keys";
+import { useRefreshUserDirectory, useUserSearch } from "@/features/users";
 import { addUserToBusinessUnit } from "@/shared/data/business-units/api";
 import { cn } from "@/lib/utils";
 
@@ -64,6 +63,7 @@ export function AddUserToBusinessUnitDialog({
   onUserAdded,
 }: AddUserToBusinessUnitDialogProps) {
   const queryClient = useQueryClient();
+  const refreshUserDirectory = useRefreshUserDirectory();
   const [open, setOpen] = useState(false);
   const [userSearchOpen, setUserSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -121,7 +121,7 @@ export function AddUserToBusinessUnitDialog({
       
       // Invalidate business unit related queries
       queryClient.invalidateQueries({ queryKey: ['business-units'] });
-      queryClient.invalidateQueries({ queryKey: usersKeys.root() });
+      refreshUserDirectory();
       
       form.reset();
       setSearchQuery("");

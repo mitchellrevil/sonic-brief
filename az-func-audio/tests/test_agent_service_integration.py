@@ -1,9 +1,9 @@
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from services.blob_processing_service import BlobProcessingService
-from services.reprocess_service import ReprocessService
+from analysis.write_analysis import write_analysis
+from jobs.rerun_analysis import AnalysisRerun
 
 
 @pytest.mark.asyncio
@@ -14,31 +14,23 @@ async def test_blob_analysis_routes_enhanced_prompt_to_agent(monkeypatch, app_co
         result.revision_count = 0
         return result
 
-    monkeypatch.setattr("services.blob_processing_service.run_meeting_template_workflow", fake_workflow)
+    monkeypatch.setattr("analysis.write_analysis.run_meeting_template_workflow", fake_workflow)
     analysis_service = Mock()
-    service = BlobProcessingService(
-        storage_service_factory=Mock(),
-        transcription_service_factory=Mock(),
-        analysis_service_factory=Mock(),
-    )
 
-    result = await service.analyze_content(
-        formatted_text="Transcript",
+    result = await write_analysis(
+        transcript_text="Transcript",
         prompt_text="# Template",
-        prompt_metadata={
+        template={
             "analysis_reasoning": "high",
             "analysis_workflow": "structured_review",
         },
         config=app_config,
-        cosmos_service=Mock(),
-        analysis_service=analysis_service,
-        analysis_kwargs={"conversation": "Transcript", "context": {}},
+        model_client=analysis_service,
+        settings=dict(analysis_model=None, analysis_reasoning=None, analysis_verbosity=None, analysis_provider=None, provider_parameters=None),
         session_data={"chair": "A"},
-        job_id="job-1",
-        correlation_id="corr-1",
     )
 
-    assert result == {"analysis_text": "# Agent analysis"}
+    assert result == "# Agent analysis"
     analysis_service.analyze_conversation.assert_not_called()
 
 
@@ -46,32 +38,24 @@ async def test_blob_analysis_routes_enhanced_prompt_to_agent(monkeypatch, app_co
 async def test_blob_analysis_uses_legacy_service_for_normal_prompt(app_config):
     analysis_service = Mock()
     analysis_service.analyze_conversation.return_value = {"analysis_text": "# Legacy"}
-    service = BlobProcessingService(
-        storage_service_factory=Mock(),
-        transcription_service_factory=Mock(),
-        analysis_service_factory=Mock(),
-    )
 
-    result = await service.analyze_content(
-        formatted_text="Transcript",
+    result = await write_analysis(
+        transcript_text="Transcript",
         prompt_text="# Template",
-        prompt_metadata={"analysis_reasoning": "medium"},
+        template={"analysis_reasoning": "medium"},
         config=app_config,
-        cosmos_service=Mock(),
-        analysis_service=analysis_service,
-        analysis_kwargs={"conversation": "Transcript", "context": {}},
-        job_id="job-1",
-        correlation_id="corr-1",
+        model_client=analysis_service,
+        settings=dict(analysis_model=None, analysis_reasoning=None, analysis_verbosity=None, analysis_provider=None, provider_parameters=None),
     )
 
-    assert result == {"analysis_text": "# Legacy"}
+    assert result == "# Legacy"
     analysis_service.analyze_conversation.assert_called_once()
 
 
 def test_reprocess_routes_enhanced_prompt_to_agent(monkeypatch, app_config):
     monkeypatch.setattr(
-        "services.reprocess_service.run_meeting_template_workflow_sync",
-        lambda **_kwargs: Mock(analysis_text="# Agent reprocess", revision_count=0),
+        "analysis.write_analysis.run_meeting_template_workflow",
+        AsyncMock(return_value=Mock(analysis_text="# Agent reprocess", revision_count=0)),
     )
 
     cosmos = Mock()
@@ -107,8 +91,8 @@ def test_reprocess_routes_enhanced_prompt_to_agent(monkeypatch, app_config):
     analysis_service = Mock()
     analysis_service.analyze_conversation.return_value = {"analysis_text": "# Legacy"}
 
-    monkeypatch.setattr("services.cosmos_service.CosmosService", Mock(return_value=cosmos))
-    service = ReprocessService(
+    monkeypatch.setattr("jobs.job_records.JobRecords", Mock(return_value=cosmos))
+    service = AnalysisRerun(
         config_factory=lambda: app_config,
         storage_service_factory=lambda: storage,
         analysis_service_factory=lambda: analysis_service,
@@ -155,8 +139,8 @@ def test_reprocess_uses_legacy_service_for_normal_prompt(monkeypatch, app_config
     analysis_service = Mock()
     analysis_service.analyze_conversation.return_value = {"analysis_text": "# Legacy"}
 
-    monkeypatch.setattr("services.cosmos_service.CosmosService", Mock(return_value=cosmos))
-    service = ReprocessService(
+    monkeypatch.setattr("jobs.job_records.JobRecords", Mock(return_value=cosmos))
+    service = AnalysisRerun(
         config_factory=lambda: app_config,
         storage_service_factory=lambda: storage,
         analysis_service_factory=lambda: analysis_service,

@@ -105,7 +105,7 @@ class ChatBotService:
         *,
         instructions: str,
         tools: Sequence[Any] | None = None,
-        name: str = "CommunityBriefJobAnalysis",
+        name: str = "SonicBriefJobAnalysis",
         max_tokens: int = 1000,
         allow_multiple_tool_calls: bool | None = None,
     ) -> Any:

@@ -24,69 +24,8 @@ async def test_user_analytics_reads_are_cached_per_service_instance():
     )
 
 
-@pytest.mark.asyncio
-async def test_session_summary_and_session_analytics_delegate_to_service():
-    analytics_service = AsyncMock()
-    analytics_service.get_user_session_summary.return_value = {"total_sessions": 2}
-    analytics_service.get_user_session_analytics.return_value = {"sessions": [{"id": "s1"}]}
-    workflow = AnalyticsReadWorkflowService(analytics_service)
-
-    assert (
-        await workflow.get_user_session_summary(user_id="u1", days=7, limit=50, offset=10)
-    )["total_sessions"] == 2
-    assert (
-        await workflow.get_user_session_analytics(user_id="u1", days=7, limit=50, offset=10)
-    )["sessions"] == [{"id": "s1"}]
-
-    analytics_service.get_user_session_summary.assert_awaited_once_with(
-        user_id="u1",
-        days=7,
-        limit=50,
-        offset=10,
-    )
-    analytics_service.get_user_session_analytics.assert_awaited_once_with(
-        user_id="u1",
-        days=7,
-        limit=50,
-        offset=10,
-    )
 
 
-@pytest.mark.asyncio
-async def test_passthrough_user_read_methods_delegate_to_service():
-    analytics_service = AsyncMock()
-    analytics_service.get_admin_sessions.return_value = {"sessions": []}
-    analytics_service.get_user_detailed_sessions.return_value = {"detailed": True}
-    analytics_service.get_user_sessions.return_value = {"user_sessions": []}
-    analytics_service.get_user_minutes_response.return_value = {"total_minutes": 3.5}
-    workflow = AnalyticsReadWorkflowService(analytics_service)
-
-    await workflow.get_admin_sessions(days=30, status="active", user_id="u1", limit=10, offset=5)
-    await workflow.get_user_detailed_sessions(user_id="u1", days=7, limit=50, include_audit=False)
-    await workflow.get_user_sessions(user_id="u1", days=30, status=None, limit=100, offset=0)
-    await workflow.get_user_minutes(user_id="u1", days=30)
-
-    analytics_service.get_admin_sessions.assert_awaited_once_with(
-        days=30,
-        status="active",
-        user_id="u1",
-        limit=10,
-        offset=5,
-    )
-    analytics_service.get_user_detailed_sessions.assert_awaited_once_with(
-        user_id="u1",
-        days=7,
-        limit=50,
-        include_audit=False,
-    )
-    analytics_service.get_user_sessions.assert_awaited_once_with(
-        user_id="u1",
-        days=30,
-        status=None,
-        limit=100,
-        offset=0,
-    )
-    analytics_service.get_user_minutes_response.assert_awaited_once_with(user_id="u1", days=30)
 
 
 @pytest.mark.asyncio

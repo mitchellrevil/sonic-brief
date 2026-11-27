@@ -1,7 +1,7 @@
 from copy import deepcopy
 from unittest.mock import Mock
 
-from services.reprocess_operation_store import ReprocessOperationStore
+from jobs.analysis_requests import AnalysisRequests
 
 
 class InMemoryContainer:
@@ -35,7 +35,7 @@ def operation(status: str = "queued") -> dict:
 def store_for(operation_document: dict):
     container = InMemoryContainer(operation_document)
     cosmos_service = Mock(jobs_container=container)
-    return ReprocessOperationStore(cosmos_service), container
+    return AnalysisRequests(cosmos_service), container
 
 
 def test_first_delivery_claims_the_operation():

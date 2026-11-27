@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -8,21 +9,24 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type * as MsalConfig from "@/features/auth/config/msal";
+import type * as MsalConfig from "@/shared/session/config/msal";
 import type * as RecordingsApi from "@/features/recordings/data/api";
 import type { TeamsMeeting } from "@/features/teams";
 import type * as TeamsApi from "@/features/teams/data/api";
 import type { PropsWithChildren } from "react";
-import { AudioRecordingsPage } from "@/features/recordings/ui/AudioRecordingsPage";
+import { AudioRecordingsPage } from "@/workflows/recording-library/ui/AudioRecordingsPage";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
   getFiles: vi.fn(),
   getMeetings: vi.fn(),
+  getMedia: vi.fn(),
+  getImports: vi.fn(),
   downloadTranscript: vi.fn(),
   auth: { user: { user_id: "user-1", auth_source: "entra" }, isLoading: false },
   token: vi.fn((_scopes: Array<string>, enabled: boolean) => ({
     accessToken: enabled ? "token" : null,
+    getAccessToken: vi.fn().mockResolvedValue("token"),
     isLoading: false,
     error: null,
   })),
@@ -36,37 +40,37 @@ vi.mock("@/app/contexts/tutorial-context", () => ({
   TUTORIAL_SAMPLE_JOB: {},
   useTutorialOptional: () => null,
 }));
-vi.mock("@/features/auth/config/msal", async (importOriginal) => ({
+vi.mock("@/shared/session/config/msal", async (importOriginal) => ({
   ...(await importOriginal<typeof MsalConfig>()),
   isMicrosoftAuthConfigured: true,
   teamsGraphScopes: ["teams-scope"],
 }));
-vi.mock("@/features/auth/hooks/useAuthSession", () => ({
+vi.mock("@/shared/session/hooks/useAuthSession", () => ({
   useAuthSession: () => mocks.auth,
 }));
-vi.mock("@/features/auth/hooks/useMicrosoftAccessToken", () => ({
+vi.mock("@/shared/session/hooks/useMicrosoftAccessToken", () => ({
   useMicrosoftGraphToken: mocks.token,
 }));
 vi.mock("@/features/recordings/data/api", async (importOriginal) => ({
   ...(await importOriginal<typeof RecordingsApi>()),
   getAudioRecordings: mocks.getFiles,
+  getTeamsImportJobs: mocks.getImports,
 }));
 vi.mock("@/features/teams/data/api", async (importOriginal) => ({
   ...(await importOriginal<typeof TeamsApi>()),
   getRecentTeamsMeetingCandidates: mocks.getMeetings,
-  getTeamsMeetingsPage: (_token: string, candidates: Array<TeamsMeeting>) =>
-    Promise.resolve({ meetings: candidates, nextOffset: null }),
+  getMeetingMedia: mocks.getMedia,
   downloadTeamsTranscript: mocks.downloadTranscript,
 }));
-vi.mock("@/components/ui/editable-display-name", () => ({
-  EditableDisplayName: ({ job }: { job: { displayname: string } }) => (
+vi.mock("@/features/recordings/ui/RecordingNameEditor", () => ({
+  RecordingNameEditor: ({ job }: { job: { displayname: string } }) => (
     <h3>{job.displayname}</h3>
   ),
 }));
 vi.mock("@/lib/pwa-queue", () => ({
-  getPendingRecordings: vi.fn().mockResolvedValue([]),
+  getQueuedRecordings: vi.fn().mockResolvedValue([]),
 }));
-vi.mock("@/features/uploads", () => ({
+vi.mock("@/features/uploads/views", () => ({
   MediaUploadForm: ({
     mediaFile,
     onSuccess,
@@ -98,13 +102,13 @@ const meeting: TeamsMeeting = {
 const files = [
   {
     id: "newer",
-    displayname: "Newest Community Brief file",
+    displayname: "Newest Sonic file",
     created_at: "2026-09-10T09:00:00Z",
     status: "completed",
   },
   {
     id: "older",
-    displayname: "Older Community Brief file",
+    displayname: "Older Sonic file",
     created_at: "2026-09-01T09:00:00Z",
     status: "completed",
   },
@@ -134,6 +138,10 @@ describe("My Files source filters", () => {
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     mocks.auth.user = { user_id: "user-1", auth_source: "entra" };
     mocks.getMeetings.mockResolvedValue([meeting]);
+    mocks.getMedia.mockImplementation((_token, candidate) =>
+      Promise.resolve(candidate),
+    );
+    mocks.getImports.mockResolvedValue([]);
     mocks.downloadTranscript.mockResolvedValue({
       file: new File(["WEBVTT"], "weekly_review.vtt"),
       transcriptCount: 1,
@@ -152,15 +160,15 @@ describe("My Files source filters", () => {
     client.clear();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
-    delete window.__COMMUNITY_BRIEF_CONFIG__;
+    delete window.__SONIC_BRIEF_CONFIG__;
   });
 
   it("keeps source controls and Teams requests off when the deployment flag is disabled", async () => {
     localStorage.setItem("audio-recordings-include-teams", "true");
     localStorage.setItem("audio-recordings-include-files", "false");
-    window.__COMMUNITY_BRIEF_CONFIG__ = { features: { teamsRecordings: false } };
+    window.__SONIC_BRIEF_CONFIG__ = { features: { teamsRecordings: false } };
     renderPage();
-    expect(await screen.findByText("Newest Community Brief file")).toBeInTheDocument();
+    expect(await screen.findByText("Newest Sonic file")).toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     expect(mocks.getMeetings).not.toHaveBeenCalled();
@@ -170,14 +178,14 @@ describe("My Files source filters", () => {
   it("mixes sources using the shared cards and sorts them newest first", async () => {
     const user = userEvent.setup();
     renderPage();
-    expect(await screen.findByText("Newest Community Brief file")).toBeInTheDocument();
+    expect(await screen.findByText("Newest Sonic file")).toBeInTheDocument();
     expect(mocks.getMeetings).not.toHaveBeenCalled();
     await user.click(screen.getByRole("checkbox", { name: "Teams meetings" }));
     expect(await screen.findByText("Weekly review")).toBeInTheDocument();
     expect(displayedTitles()).toEqual([
-      "Newest Community Brief file",
+      "Newest Sonic file",
       "Weekly review",
-      "Older Community Brief file",
+      "Older Sonic file",
     ]);
     expect(screen.getByText("Alex Smith")).toBeInTheDocument();
     expect(screen.getByText("Microsoft Teams")).toBeInTheDocument();
@@ -225,7 +233,7 @@ describe("My Files source filters", () => {
     const user = userEvent.setup();
     const firstVisit = renderPage();
     await user.click(screen.getByRole("checkbox", { name: "Teams meetings" }));
-    await user.click(screen.getByRole("checkbox", { name: "Community Brief files" }));
+    await user.click(screen.getByRole("checkbox", { name: "Sonic files" }));
     expect(await screen.findByText("Weekly review")).toBeInTheDocument();
     expect(displayedTitles()).toEqual(["Weekly review"]);
     expect(localStorage.getItem("audio-recordings-include-teams")).toBe("true");
@@ -241,7 +249,7 @@ describe("My Files source filters", () => {
       screen.getByRole("checkbox", { name: "Teams meetings" }),
     ).toBeChecked();
     expect(
-      screen.getByRole("checkbox", { name: "Community Brief files" }),
+      screen.getByRole("checkbox", { name: "Sonic files" }),
     ).not.toBeChecked();
     expect(mocks.getFiles).not.toHaveBeenCalled();
     await user.click(screen.getByRole("checkbox", { name: "Teams meetings" }));
@@ -256,12 +264,11 @@ describe("My Files source filters", () => {
     const user = userEvent.setup();
     renderPage(2);
     expect(await screen.findByText("Weekly review")).toBeInTheDocument();
-    expect(displayedTitles()).toEqual(["Newest Community Brief file", "Weekly review"]);
-    // Wait for the initial URL filter synchronisation before paging.
-    await waitFor(() => expect(mocks.navigate).toHaveBeenCalled());
+    expect(displayedTitles()).toEqual(["Newest Sonic file", "Weekly review"]);
+    expect(mocks.navigate).not.toHaveBeenCalled();
     await user.click(screen.getByLabelText("Go to next page"));
-    expect(await screen.findByText("Older Community Brief file")).toBeInTheDocument();
-    expect(displayedTitles()).toEqual(["Older Community Brief file"]);
+    expect(await screen.findByText("Older Sonic file")).toBeInTheDocument();
+    expect(displayedTitles()).toEqual(["Older Sonic file"]);
     expect(mocks.getFiles).toHaveBeenCalledWith(
       expect.objectContaining({ page: 2, per_page: 2 }),
     );
@@ -297,7 +304,11 @@ describe("My Files source filters", () => {
     );
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("weekly_review.vtt")).toBeInTheDocument();
-    expect(mocks.downloadTranscript).toHaveBeenCalledWith("token", meeting, "token");
+    expect(mocks.downloadTranscript).toHaveBeenCalledWith(
+      expect.any(Function),
+      meeting,
+      expect.any(Function),
+    );
     await user.click(
       within(dialog).getByRole("button", { name: "Submit transcript" }),
     );
@@ -312,7 +323,95 @@ describe("My Files source filters", () => {
     localStorage.setItem("audio-recordings-include-teams", "true");
     mocks.getMeetings.mockRejectedValue(new Error("Graph unavailable"));
     renderPage();
-    expect(await screen.findByText("Newest Community Brief file")).toBeInTheDocument();
+    expect(await screen.findByText("Newest Sonic file")).toBeInTheDocument();
     expect(screen.getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("opens persisted Teams jobs before Graph finishes and removes their duplicate file cards", async () => {
+    localStorage.setItem("audio-recordings-include-teams", "true");
+    mocks.getMeetings.mockReturnValue(new Promise(() => {}));
+    mocks.getImports.mockResolvedValue([
+      { ...files[0], teams_event_id: meeting.id },
+    ]);
+    renderPage();
+    const viewJob = await screen.findByRole("button", { name: "View job" });
+    expect(screen.getAllByText("Newest Sonic file")).toHaveLength(1);
+    expect(screen.getByText("Processed")).toBeInTheDocument();
+    expect(screen.getByText(/Checking Teams meetings/)).toBeInTheDocument();
+    await userEvent.click(viewJob);
+    expect(mocks.navigate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "/audio-recordings/$id",
+        params: { id: "newer" },
+      }),
+    );
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Sonic files" }),
+    );
+    expect(
+      screen.getByRole("button", { name: "View job" }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders each ready meeting, isolates failures and keeps at most four checks in flight", async () => {
+    localStorage.setItem("audio-recordings-include-teams", "true");
+    localStorage.setItem("audio-recordings-include-files", "false");
+    const meetings = Array.from({ length: 8 }, (_, index) => ({
+      ...meeting,
+      id: `meeting-${index}`,
+      subject: `Meeting ${index}`,
+    }));
+    mocks.getMeetings.mockResolvedValue(meetings);
+    const pending = new Map<
+      string,
+      {
+        resolve: (meeting: TeamsMeeting) => void;
+        reject: (error: Error) => void;
+      }
+    >();
+    mocks.getMedia.mockImplementation(
+      (_token, candidate) =>
+        new Promise((resolve, reject) =>
+          pending.set(candidate.id, { resolve, reject }),
+        ),
+    );
+    renderPage();
+    await waitFor(() => expect(mocks.getMedia).toHaveBeenCalledTimes(4));
+    act(() => pending.get("meeting-1")!.resolve(meetings[1]));
+    expect(await screen.findByText("Meeting 1")).toBeInTheDocument();
+    expect(screen.queryByText("Meeting 0")).not.toBeInTheDocument();
+    await waitFor(() => expect(mocks.getMedia).toHaveBeenCalledTimes(5));
+    act(() =>
+      pending.get("meeting-2")!.reject(new Error("Graph unavailable")),
+    );
+    await waitFor(() => expect(mocks.getMedia).toHaveBeenCalledTimes(6));
+    expect(screen.getByText("Meeting 1")).toBeInTheDocument();
+    expect(mocks.downloadTranscript).not.toHaveBeenCalled();
+  });
+
+  it("starts discovery from a partial calendar page and skips checks for explicitly linked imports", async () => {
+    localStorage.setItem("audio-recordings-include-teams", "true");
+    localStorage.setItem("audio-recordings-include-files", "false");
+    mocks.getImports.mockResolvedValue([
+      {
+        id: "existing",
+        teams_event_id: meeting.id,
+        status: "completed",
+        created_at: "2026-09-10T09:00:00Z",
+        displayname: "Saved Teams job",
+      },
+    ]);
+    mocks.getMeetings.mockImplementation((_token, _now, options) => {
+      options.onMeetings([
+        meeting,
+        { ...meeting, id: "other", subject: "Another meeting" },
+      ]);
+      return new Promise(() => {});
+    });
+    renderPage();
+    expect(await screen.findByText("Another meeting")).toBeInTheDocument();
+    expect(screen.getByText("Saved Teams job")).toBeInTheDocument();
+    expect(mocks.getMedia).toHaveBeenCalledTimes(1);
+    expect(mocks.getMedia.mock.calls[0][1].id).toBe("other");
   });
 });

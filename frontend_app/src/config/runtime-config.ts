@@ -2,6 +2,14 @@ type RuntimeConfig = {
   clientId?: string;
   tenantId?: string;
   apiScope?: string;
+  telemetry?: {
+    connectionString?: string;
+    adoptionEnabled?: boolean;
+    diagnosticsEnabled?: boolean;
+    environment?: string;
+    release?: string;
+    apiOrigins?: Array<string>;
+  };
   features?: {
     teamsRecordings?: boolean;
   };
@@ -9,13 +17,13 @@ type RuntimeConfig = {
 
 declare global {
   interface Window {
-    __COMMUNITY_BRIEF_CONFIG__?: RuntimeConfig;
+    __SONIC_BRIEF_CONFIG__?: RuntimeConfig;
   }
 }
 
 export function getRuntimeConfig() {
   return typeof window !== "undefined"
-    ? window.__COMMUNITY_BRIEF_CONFIG__
+    ? window.__SONIC_BRIEF_CONFIG__
     : undefined;
 }
 

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { AudioRecording } from "@/types/api";
 import {
@@ -29,17 +30,23 @@ export function useRecordingData(jobId: string) {
     error: errorRecording,
   } = useQuery({
     ...getAudioRecordingQuery(jobId),
-    enabled: !!jobId,
+    enabled: (query) => !!jobId && !query.state.data?.deleted,
     refetchInterval: (query) =>
-      query.state.data &&
-      ["uploaded", "transcribing", "transcribed", "analysing"].includes(query.state.data.status)
+      query.state.data && !query.state.data.deleted &&
+      ["queued", "uploaded", "transcribing", "transcribed", "analysing"].includes(
+        query.state.data.status,
+      )
         ? 5000
         : false,
   });
 
   // Uploaded VTT is viewable before analysis; other files become available
   // when the worker has written their transcription.
-  const isVtt = (recording?.file_path ?? recording?.file_name ?? "")
+  const files: NonNullable<AudioRecording["documents"]> = recording?.documents ?? [];
+  const sources = files.filter((file) => file.status !== "removed");
+  const [selection, setSelectedSource] = useState("");
+  const selectedSource = files.length > 1 ? sources.find((file) => file.id === selection) : undefined;
+  const isVtt = files.length <= 1 && (recording?.file_path ?? recording?.file_name ?? "")
     .split("?", 1)[0]
     .toLowerCase()
     .endsWith(".vtt");
@@ -51,12 +58,20 @@ export function useRecordingData(jobId: string) {
     error: transcriptionError,
     isFetching: isFetchingTranscription,
   } = useQuery({
-    ...getAudioTranscriptionQuery(jobId),
+    ...getAudioTranscriptionQuery(jobId, recording ? {
+      revision: recording.transcription_revision,
+      ...(selectedSource && { documentId: selectedSource.id }),
+      status: recording.status,
+    } : undefined),
     enabled:
-      !!recording &&
-      (isVtt || ["transcribed", "analysing", "completed"].includes(recording.status)),
+      !!recording && !recording.deleted &&
+      (selectedSource ? selectedSource.status === "processed" : isVtt ||
+        ["transcribed", "analysing", "completed"].includes(recording.status)),
     refetchInterval:
-      recording && ["uploaded", "transcribing", "transcribed", "analysing"].includes(recording.status)
+      recording && !recording.deleted &&
+      ["queued", "uploaded", "transcribing", "transcribed", "analysing"].includes(
+        recording.status,
+      )
         ? 5000
         : false,
     refetchOnWindowFocus: false,
@@ -77,13 +92,13 @@ export function useRecordingData(jobId: string) {
   // 3. Recording status is 'transcribing' (processing in progress)
   const isTranscriptionProcessing = Boolean(
     !transcriptionText &&
-      (isLoadingTranscription ||
-        isFetchingTranscription ||
-        (isTranscriptionError &&
-          [404, 409].includes(
-            transcriptionError?.status || transcriptionError?.response?.status,
-          )) ||
-        recording?.status === "transcribing"),
+    (isLoadingTranscription ||
+      isFetchingTranscription ||
+      (isTranscriptionError &&
+        [404, 409].includes(
+          transcriptionError?.status || transcriptionError?.response?.status,
+        )) ||
+      recording?.status === "transcribing"),
   );
 
   const shouldShowTranscriptionError =
@@ -108,6 +123,10 @@ export function useRecordingData(jobId: string) {
   };
 
   return {
+    sources,
+    isVtt,
+    selectedSource,
+    setSelectedSource,
     // Core data
     recording: recording as ExtendedAudioRecording | undefined,
     transcriptionText,

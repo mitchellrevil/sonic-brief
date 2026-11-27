@@ -46,3 +46,13 @@ describe('MarkdownRenderer', () => {
     expect(screen.getByText('Left')).toBeInTheDocument();
   });
 });
+
+
+it("opens the cited file and leaves unavailable sources as text", () => {
+  let opened = "";
+  render(<MarkdownRenderer content="Budget [D1] versus [D2]. Missing [D3]."
+    sourceNavigation={{files: [{id: "one", source_id: "D1"}, {id: "two", source_id: "D2"}], open: id => { opened = id; }}} />);
+  screen.getByRole("button", {name: "Open source D2"}).click();
+  expect(opened).toBe("two");
+  expect(screen.queryByRole("button", {name: "Open source D3"})).toBeNull();
+});

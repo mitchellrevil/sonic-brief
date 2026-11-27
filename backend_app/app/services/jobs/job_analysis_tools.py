@@ -9,6 +9,8 @@ def build_job_analysis_tools(
     job_id: str,
     current_user: dict[str, Any],
     on_analysis_update: Callable[[str], None] | None = None,
+    expected_source: dict[str, str] | None = None,
+    on_source_version: Callable[[dict[str, str]], None] | None = None,
 ) -> list[Any]:
     try:
         from agent_framework import tool
@@ -44,8 +46,12 @@ def build_job_analysis_tools(
             old_text=old_text,
             new_text=new_text,
             occurrence=occurrence,
+            expected_source=expected_source,
         )
         updated_text = result.pop("analysis_text", None)
+        updated_source = result.pop("source_version", None)
+        if updated_source is not None and on_source_version is not None:
+            on_source_version(updated_source)
         if updated_text is not None and on_analysis_update is not None:
             on_analysis_update(updated_text)
         return result

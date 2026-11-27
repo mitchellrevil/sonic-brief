@@ -38,14 +38,6 @@ def test_client(request, monkeypatch, mock_job_service, mock_user):
     app.dependency_overrides[get_current_user] = lambda *a, **k: mock_user
     app.dependency_overrides[get_job_service] = lambda *a, **k: mock_job_service
 
-    # Disable session tracking middleware to avoid Cosmos initialization during tests
-    from app.middleware.session_tracking_middleware import SessiontrackingMiddleware
-
-    async def _noop_dispatch(self, request, call_next):
-        return await call_next(request)
-
-    monkeypatch.setattr(SessiontrackingMiddleware, "dispatch", _noop_dispatch)
-
     # Provide a fake analytics service so dependency resolution doesn't attempt Cosmos
     from unittest.mock import AsyncMock, MagicMock
     analytics = MagicMock()

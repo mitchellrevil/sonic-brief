@@ -45,12 +45,12 @@ it("only invokes browser installation after a user click", async () => {
   );
   await waitFor(() => expect(prompt).toHaveBeenCalledOnce());
   expect(
-    screen.queryByLabelText("Install Community Brief"),
+    screen.queryByLabelText("Install Sonic Brief"),
   ).not.toBeInTheDocument();
 
   render(<InstallAppPrompt />);
   expect(
-    screen.queryByLabelText("Install Community Brief"),
+    screen.queryByLabelText("Install Sonic Brief"),
   ).not.toBeInTheDocument();
 });
 
@@ -89,6 +89,6 @@ it("hides guidance when the browser reports installation", () => {
 
   render(<InstallAppPrompt />);
   expect(
-    screen.queryByLabelText("Install Community Brief"),
+    screen.queryByLabelText("Install Sonic Brief"),
   ).not.toBeInTheDocument();
 });

@@ -9,17 +9,13 @@
  * interceptor factories.
  */
 import axios from "axios";
+import { apiBaseUrl, directBackendUrl, isSessionDestination } from "./destination";
 import { createAuthInterceptor } from "./interceptors/authInterceptor";
-
-const rawApiBaseUrl = import.meta.env.VITE_API_URL?.trim();
-const absoluteBaseUrlPattern = /^[a-z][a-z0-9+.-]*:\/\//i;
-const resolvedBaseUrl = rawApiBaseUrl && (absoluteBaseUrlPattern.test(rawApiBaseUrl) || rawApiBaseUrl.startsWith("//"))
-  ? rawApiBaseUrl
-  : undefined;
+import { captureException, newActionId } from "@/lib/telemetry";
 
 // Avoid setting axios baseURL for relative proxy paths so we don't double prefix requests.
 const axiosDefaults = {
-  baseURL: resolvedBaseUrl,
+  baseURL: apiBaseUrl,
   headers: {
     "Content-Type": "application/json",
   },
@@ -31,33 +27,10 @@ export const httpClient = axios.create({ ...axiosDefaults });
 
 // Direct backend client for large file uploads (bypasses Azure Static Web App's 30MB limit)
 // Uses VITE_BACKEND_DIRECT_URL if set, otherwise falls back to VITE_API_URL
-const directBackendUrl = import.meta.env.VITE_BACKEND_DIRECT_URL?.trim() || resolvedBaseUrl;
 export const directBackendClient = axios.create({
   ...axiosDefaults,
   baseURL: directBackendUrl,
 });
-
-function isExternalUrl(url?: string, baseURL?: string): boolean {
-  if (!url) {
-    return false;
-  }
-
-  try {
-    const currentOrigin =
-      typeof window !== "undefined" ? window.location.origin : "http://localhost";
-    const resolved = new URL(url, baseURL || currentOrigin);
-    const allowedOrigins = new Set<string>([currentOrigin]);
-    if (resolvedBaseUrl) {
-      allowedOrigins.add(new URL(resolvedBaseUrl, currentOrigin).origin);
-    }
-    if (directBackendUrl) {
-      allowedOrigins.add(new URL(directBackendUrl, currentOrigin).origin);
-    }
-    return !allowedOrigins.has(resolved.origin);
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Applies shared interceptors to a client.
@@ -66,14 +39,25 @@ function isExternalUrl(url?: string, baseURL?: string): boolean {
 function applyInterceptors(client: typeof httpClient): void {
   const authInterceptor = createAuthInterceptor({
     retryClient: client,
-    shouldAttachAuth: (url, baseURL) => !isExternalUrl(url, baseURL),
+    shouldAttachAuth: isSessionDestination,
   });
 
   client.interceptors.request.use(authInterceptor.request);
+  client.interceptors.request.use(config => {
+    if (isSessionDestination(config.url, config.baseURL) && !["get", "head", "options"].includes((config.method ?? "get").toLowerCase())) {
+      // Axios preserves this configuration across authentication retries.
+      config.headers.set("X-Activity-ID", config.headers.get("X-Activity-ID") || newActionId());
+    }
+    return config;
+  });
   client.interceptors.response.use(
     (response) => response,
     authInterceptor.responseError,
   );
+  client.interceptors.response.use(response => response, error => {
+    if (!axios.isCancel(error)) captureException(error);
+    return Promise.reject(error);
+  });
 }
 
 // Apply identical interceptors to both clients

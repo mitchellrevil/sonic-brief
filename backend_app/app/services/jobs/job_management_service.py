@@ -1,15 +1,19 @@
 from typing import Dict, Any, Optional
 from datetime import UTC, datetime
 import asyncio
+import uuid
+from azure.core.exceptions import AzureError
 
 from ...core.config import DatabaseError
 from ...core.logging import get_logger
+from ...models.job_status import IN_PROGRESS_STATUSES, has_live_processing_claim
+from .processing_queue import processing_command
 from ...repositories.jobs import JobRepository
 from .job_service import JobService
 
 logger = get_logger(__name__)
 
-JOB_MANAGEMENT_ERRORS = (RuntimeError, OSError, ValueError, TypeError)
+JOB_MANAGEMENT_ERRORS = (AzureError, RuntimeError, OSError, ValueError, TypeError)
 
 
 class JobManagementService:
@@ -17,123 +21,108 @@ class JobManagementService:
         self,
         job_service: JobService,
         job_repository: JobRepository,
+        storage_service,
     ):
         self.repository = job_repository
         self.job_service = job_service
+        self.storage_service = storage_service
+
+    @staticmethod
+    def _artifact_paths(job):
+        paths = [job.get(field) for field in ("file_path", "transcription_file_path", "analysis_file_path", "analysis_evidence_path")]
+        paths.extend(job.get("processing_artifact_paths") or [])
+        for document in job.get("documents") or []:
+            paths.extend((document.get("file_path"), document.get("text_path")))
+        for attempt in job.get("analysis_attempts") or []:
+            if isinstance(attempt, dict):
+                paths.append(attempt.get("analysis_file_path"))
+        return list(dict.fromkeys(path for path in paths if isinstance(path, str) and path))
+
+    async def _invalidate_cache(self, job_id: str) -> None:
+        from .job_service import invalidate_job_cache
+        try:
+            await invalidate_job_cache(job_id)
+        except JOB_MANAGEMENT_ERRORS:
+            logger.debug("job_cache_invalidation_failed", job_id=job_id, exc_info=True)
 
     async def soft_delete_job(self, job_id: str, user_id: str, is_admin: bool = False) -> Dict[str, Any]:
         try:
-            job = await self.repository.get_by_id(job_id)
-            if not job:
-                return {"status": "error", "message": "Job not found"}
-            
-            if not is_admin and job.get("user_id") != user_id:
-                return {"status": "error", "message": "Access denied: not job owner"}
-            
-            if job.get("deleted", False):
-                return {"status": "error", "message": "Job is already deleted"}
-            
-            job["deleted"] = True
-            job["deleted_at"] = datetime.now(UTC).isoformat()
-            job["deleted_by"] = user_id
-            
-            await self.repository.replace(job_id, job)
-            try:
-                from .job_service import invalidate_job_cache
-                await invalidate_job_cache(job_id)
-            except JOB_MANAGEMENT_ERRORS as exc:
-                logger.debug(
-                    "job_cache_invalidation_failed",
-                    exc_info=True,
-                    job_id=job_id,
-                    error_type=type(exc).__name__,
-                )
-            
-            return {
-                "status": "success",
-                "message": "Job deleted successfully",
-                "job_id": job_id,
-                "deleted_at": job["deleted_at"]
-            }
-            
-        except DatabaseError as e:
-            logger.error(
-                "job_soft_delete_database_error",
-                job_id=job_id,
-                user_id=user_id,
-                error=str(e),
-            )
-            return {"status": "error", "message": "Database service unavailable"}
-        except JOB_MANAGEMENT_ERRORS as e:
-            logger.error(
-                "job_soft_delete_failed",
-                job_id=job_id,
-                user_id=user_id,
-                error=str(e),
-                error_type=type(e).__name__,
-            )
-            return {"status": "error", "message": str(e)}
+            for _ in range(4):
+                current = await self.repository.get_by_id(job_id)
+                if not current:
+                    return {"status": "error", "message": "Job not found"}
+                if not is_admin and current.get("user_id") != user_id:
+                    return {"status": "error", "message": "Access denied: not job owner"}
+                if current.get("deleted"):
+                    return {"status": "error", "message": "Job is already deleted"}
+                job = dict(current)
+                job.update(deleted=True, deleted_at=datetime.now(UTC).isoformat(), deleted_by=user_id)
+                if await self.repository.replace_if_unchanged(job_id, job, expected_etag=current.get("_etag")):
+                    await self._invalidate_cache(job_id)
+                    return {"status": "success", "message": "Job deleted successfully", "job_id": job_id, "deleted_at": job["deleted_at"]}
+            return {"status": "error", "message": "Recording changed; please retry deletion"}
+        except (DatabaseError, *JOB_MANAGEMENT_ERRORS):
+            logger.exception("job_soft_delete_failed", job_id=job_id)
+            return {"status": "error", "message": "Unable to delete recording"}
 
     async def restore_job(self, job_id: str, user_id: str, is_admin: bool = False) -> Dict[str, Any]:
         try:
-            job = await self.repository.get_by_id(job_id)
-            if not job:
-                return {"status": "error", "message": "Job not found"}
-            
-            if not is_admin and job.get("user_id") != user_id:
-                return {"status": "error", "message": "Access denied: not job owner"}
-            
-            if not job.get("deleted", False):
-                return {"status": "error", "message": "Job is not deleted"}
-            
-            # Restore the job
-            job["deleted"] = False
-            job["restored_at"] = datetime.now(UTC).isoformat()
-            job["restored_by"] = user_id
-            
-            # Remove deletion metadata
-            if "deleted_at" in job:
-                del job["deleted_at"]
-            if "deleted_by" in job:
-                del job["deleted_by"]
-            
-            await self.repository.replace(job_id, job)
-            # Cache invalidation is non-critical - log failures at debug level
-            try:
-                from .job_service import invalidate_job_cache
-                await invalidate_job_cache(job_id)
-            except JOB_MANAGEMENT_ERRORS as e:
-                logger.debug(
-                    "job_cache_invalidation_failed",
-                    exc_info=True,
-                    job_id=job_id,
-                    error_type=type(e).__name__,
-                )
-            
-            return {
-                "status": "success",
-                "message": "Job restored successfully",
-                "job_id": job_id,
-                "restored_at": job["restored_at"]
-            }
-            
-        except DatabaseError as e:
-            logger.error(
-                "job_restore_database_error",
-                job_id=job_id,
-                user_id=user_id,
-                error=str(e),
-            )
-            return {"status": "error", "message": "Database service unavailable"}
-        except JOB_MANAGEMENT_ERRORS as e:
-            logger.error(
-                "job_restore_failed",
-                job_id=job_id,
-                user_id=user_id,
-                error=str(e),
-                error_type=type(e).__name__,
-            )
-            return {"status": "error", "message": str(e)}
+            for _ in range(4):
+                current = await self.repository.get_by_id(job_id)
+                if not current:
+                    return {"status": "error", "message": "Job not found"}
+                if not is_admin and current.get("user_id") != user_id:
+                    return {"status": "error", "message": "Access denied: not job owner"}
+                if current.get("purge_started"):
+                    return {"status": "error", "message": "Permanent deletion has already started"}
+                resume_token = current.get("processing_resume_pending")
+                job = dict(current)
+                if not current.get("deleted"):
+                    if not resume_token:
+                        if current.get("restored_at"):
+                            return {"status": "success", "message": "Job restored successfully", "job_id": job_id, "restored_at": current["restored_at"]}
+                        return {"status": "error", "message": "Job is not deleted"}
+                    break
+                job.update(deleted=False, restored_at=datetime.now(UTC).isoformat(), restored_by=user_id)
+                job.pop("deleted_at", None)
+                job.pop("deleted_by", None)
+                if job.get("status") in {"queued", "uploaded", "transcribing", "transcribed", "analysing"}:
+                    # Revoke the cancelled worker before publishing its replacement.
+                    # Its writes and eventual release remain token-fenced.
+                    job.pop("processing_claim", None)
+                    resume_token = str(uuid.uuid4())
+                    job["processing_resume_pending"] = resume_token
+                    job["processing_generation"] = resume_token
+                    for document in job.get("documents", []):
+                        document.pop("activity_claim", None)
+                else:
+                    job.pop("processing_resume_pending", None)
+                    resume_token = None
+                if await self.repository.replace_if_unchanged(job_id, job, expected_etag=current.get("_etag")):
+                    await self._invalidate_cache(job_id)
+                    break
+            else:
+                return {"status": "error", "message": "Recording changed; please retry restore"}
+
+            if resume_token:
+                publisher = self.job_service.command_publisher
+                if publisher is None:
+                    raise RuntimeError("Initial processing queue is unavailable")
+                await publisher.publish(processing_command(job))
+                # A failed/contended acknowledgement leaves a durable retry marker.
+                # Repeated publication is safe through the worker claim fence.
+                for _ in range(4):
+                    latest = await self.repository.get_by_id(job_id)
+                    if not latest or latest.get("processing_resume_pending") != resume_token:
+                        break
+                    updated = dict(latest)
+                    updated.pop("processing_resume_pending", None)
+                    if await self.repository.replace_if_unchanged(job_id, updated, expected_etag=latest.get("_etag")):
+                        break
+            return {"status": "success", "message": "Job restored successfully", "job_id": job_id, "restored_at": job.get("restored_at")}
+        except (DatabaseError, *JOB_MANAGEMENT_ERRORS):
+            logger.exception("job_restore_failed", job_id=job_id)
+            return {"status": "error", "message": "Unable to resume recording; please retry restore"}
 
     async def permanent_delete_job(self, job_id: str, user_id: str, is_admin: bool = False) -> Dict[str, Any]:
         """
@@ -173,102 +162,46 @@ class JobManagementService:
                     user_id=user_id,
                 )
                 return {"status": "error", "message": "Job not found"}
-            
-            # Extract file paths for deletion
-            file_path = job.get("file_path")
-            transcription_path = job.get("transcription_file_path")
-            analysis_path = job.get("analysis_file_path")
 
-            analysis_attempt_paths: list[str] = []
-            attempts = job.get("analysis_attempts")
-            if isinstance(attempts, list):
-                for attempt in attempts:
-                    if isinstance(attempt, dict) and attempt.get("analysis_file_path"):
-                        analysis_attempt_paths.append(attempt.get("analysis_file_path"))
-            
-            # Delete associated blob storage files
+            if job.get("status") in IN_PROGRESS_STATUSES or has_live_processing_claim(job):
+                return {"status": "error", "message": "Processing is still active; retry deletion after it stops"}
+
+            # Fence new queue claims before deleting artifacts. If a worker
+            # claimed the observed version first, leave its files untouched.
+            if not job.get("purge_started"):
+                marked = await self.repository.replace_if_unchanged(
+                    job_id, dict(job, deleted=True, purge_started=True), expected_etag=job.get("_etag")
+                )
+                if not marked:
+                    return {"status": "error", "message": "Job changed; retry permanent deletion"}
+
+            paths = self._artifact_paths(job)
             deletion_errors = []
-            
             try:
-                from ...core.storage import get_storage_service
-                storage_service = get_storage_service()
-                
-                # Delete audio file if exists
-                if file_path:
-                    try:
-                        await storage_service.delete_blob(file_path)
-                        logger.info(
-                            "job_audio_blob_deleted",
-                            job_id=job_id,
-                            file_path=file_path,
-                        )
-                    except JOB_MANAGEMENT_ERRORS as e:
-                        error_msg = f"Failed to delete audio file: {str(e)}"
-                        deletion_errors.append(error_msg)
-                        logger.warning(
-                            "job_audio_blob_delete_failed",
-                            exc_info=True,
-                            job_id=job_id,
-                            file_path=file_path,
-                            error_type=type(e).__name__,
-                        )
-                
-                # Delete transcription file if exists
-                if transcription_path:
-                    try:
-                        await storage_service.delete_blob(transcription_path)
-                        logger.info(
-                            "job_transcription_blob_deleted",
-                            job_id=job_id,
-                            file_path=transcription_path,
-                        )
-                    except JOB_MANAGEMENT_ERRORS as e:
-                        error_msg = f"Failed to delete transcription file: {str(e)}"
-                        deletion_errors.append(error_msg)
-                        logger.warning(
-                            "job_transcription_blob_delete_failed",
-                            exc_info=True,
-                            job_id=job_id,
-                            file_path=transcription_path,
-                            error_type=type(e).__name__,
-                        )
-                
-                # Delete analysis file if exists
-                analysis_paths_to_delete = []
-                if analysis_path:
-                    analysis_paths_to_delete.append(analysis_path)
-                analysis_paths_to_delete.extend(analysis_attempt_paths)
+                if job.get("file_path"):
+                    # Reanalysis clones keep the same input. A soft-deleted clone is still restorable.
+                    related = await self.repository.query(
+                        "SELECT c.file_path, c.transcription_file_path, c.analysis_evidence_path, "
+                        "c.analysis_file_path, c.documents, c.analysis_attempts, c.processing_artifact_paths "
+                        "FROM c WHERE c.type = 'job' AND c.id != @id AND c.file_path = @input "
+                        "AND (NOT IS_DEFINED(c.purge_started) OR c.purge_started != true)",
+                        [{"name": "@id", "value": job_id}, {"name": "@input", "value": job["file_path"]}],
+                    )
+                    shared = {path for other in related for path in self._artifact_paths(other)}
+                    paths = [path for path in paths if path not in shared]
 
-                # De-duplicate while preserving order
-                seen = set()
-                analysis_paths_unique = []
-                for p in analysis_paths_to_delete:
-                    if p and p not in seen:
-                        seen.add(p)
-                        analysis_paths_unique.append(p)
-
-                for path in analysis_paths_unique:
+                for path in paths:
                     try:
-                        await storage_service.delete_blob(path)
-                        logger.info(
-                            "job_analysis_blob_deleted",
-                            job_id=job_id,
-                            file_path=path,
-                        )
-                    except JOB_MANAGEMENT_ERRORS as e:
-                        error_msg = f"Failed to delete analysis file: {str(e)}"
-                        deletion_errors.append(error_msg)
-                        logger.warning(
-                            "job_analysis_blob_delete_failed",
-                            exc_info=True,
-                            job_id=job_id,
-                            file_path=path,
-                            error_type=type(e).__name__,
-                        )
-            except ImportError:
+                        await self.storage_service.delete_blob(path)
+                    except JOB_MANAGEMENT_ERRORS as exc:
+                        deletion_errors.append(f"Failed to delete artifact: {exc}")
+                        logger.warning("job_artifact_blob_delete_failed", job_id=job_id, exc_info=True)
+            except ImportError as exc:
+                deletion_errors.append(f"Storage service unavailable: {exc}")
                 logger.warning(
                     "job_storage_service_unavailable",
                     job_id=job_id,
+                    exc_info=True,
                 )
             except JOB_MANAGEMENT_ERRORS as e:
                 error_msg = f"Error accessing storage service: {str(e)}"
@@ -279,6 +212,18 @@ class JobManagementService:
                     job_id=job_id,
                     error_type=type(e).__name__,
                 )
+
+            if deletion_errors:
+                logger.error(
+                    "job_permanent_delete_cleanup_incomplete",
+                    job_id=job_id,
+                    failed_deletions=len(deletion_errors),
+                )
+                return {
+                    "status": "error",
+                    "message": "Artifact cleanup incomplete; retry permanent deletion",
+                    "deletion_warnings": deletion_errors,
+                }
             
             # Delete the job document from Cosmos DB
             deleted = await self.repository.delete(job_id)
@@ -306,7 +251,7 @@ class JobManagementService:
                 "job_permanent_delete_completed",
                 job_id=job_id,
                 user_id=user_id,
-                deleted_files=bool(file_path or transcription_path or analysis_path),
+                deleted_files=bool(paths),
                 file_deletion_errors=len(deletion_errors),
             )
             
@@ -395,8 +340,7 @@ class JobManagementService:
             total, items = await asyncio.gather(fetch_count(), fetch_items())
             
             # Enrich deleted jobs with display names and file URLs
-            enrich_tasks = [self.job_service.enrich_job_file_urls(job) for job in items]
-            enriched_jobs = await asyncio.gather(*enrich_tasks)
+            enriched_jobs = await self.job_service.enrich_jobs_file_urls(items)
 
             return {"status": "success", "deleted_jobs": list(enriched_jobs), "total_count": total}
 
@@ -465,8 +409,7 @@ class JobManagementService:
             total, jobs = await asyncio.gather(fetch_count(), fetch_jobs())
             
             # Enrich jobs with display names and file URLs
-            enrich_tasks = [self.job_service.enrich_job_file_urls(job) for job in jobs]
-            enriched_jobs = await asyncio.gather(*enrich_tasks)
+            enriched_jobs = await self.job_service.enrich_jobs_file_urls(jobs)
             
             return {"jobs": list(enriched_jobs), "total_count": total, "status": "success"}
             
@@ -604,8 +547,7 @@ class JobManagementService:
             total, items = await asyncio.gather(fetch_count(), fetch_items())
             
             # Enrich jobs with display names and file URLs
-            enrich_tasks = [self.job_service.enrich_job_file_urls(job) for job in items]
-            enriched_jobs = await asyncio.gather(*enrich_tasks)
+            enriched_jobs = await self.job_service.enrich_jobs_file_urls(items)
 
             return {"jobs": list(enriched_jobs), "total_count": total}
 

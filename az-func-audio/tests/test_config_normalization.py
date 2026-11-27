@@ -3,6 +3,19 @@ import pytest
 from config import AppConfig
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, False), ("false", False), ("true", True), (" TRUE ", True), ("invalid", False)],
+)
+def test_mai_transcribe_2_flag(monkeypatch, mock_env_vars, value, expected):
+    if value is None:
+        monkeypatch.delenv("ENABLE_MAI_TRANSCRIBE_2", raising=False)
+    else:
+        monkeypatch.setenv("ENABLE_MAI_TRANSCRIBE_2", value)
+
+    assert AppConfig().enable_mai_transcribe_2 is expected
+
+
 def test_storage_account_url_trailing_slash_stripped(monkeypatch, mock_env_vars):
     monkeypatch.setenv("AZURE_STORAGE_ACCOUNT_URL", "https://example.blob.core.windows.net/")
     monkeypatch.setenv("AZURE_STORAGE_RECORDINGS_CONTAINER", "/recordings/")

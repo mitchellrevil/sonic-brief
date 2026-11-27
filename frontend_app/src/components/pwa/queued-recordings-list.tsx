@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { getPendingRecordings, markRecordingFailed } from '@/lib/pwa-queue';
+import { getQueuedRecordings, removeQueuedRecording, retryFailedRecordings } from '@/lib/pwa-queue';
 import { startSync } from '@/features/recordings/data/sync-service';
 import { isSyncInProgress, triggerSyncImmediate } from '@/lib/sync-coordinator';
 
@@ -25,7 +25,7 @@ export function QueuedRecordingsList() {
 
   async function loadQueuedRecordings() {
     try {
-      const pending = await getPendingRecordings();
+      const pending = await getQueuedRecordings();
       setQueuedRecordings(pending);
     } catch (error) {
       console.error('Failed to load queued recordings:', error);
@@ -43,6 +43,7 @@ export function QueuedRecordingsList() {
     
     try {
       setIsSyncing(true);
+      await retryFailedRecordings();
       // Use triggerSyncImmediate for user-initiated manual sync
       const result = await triggerSyncImmediate('manual-retry', async () => {
         return await startSync();
@@ -67,7 +68,7 @@ export function QueuedRecordingsList() {
 
   async function handleRemove(recordingId: string) {
     try {
-      await markRecordingFailed(recordingId, 'Manually removed by user');
+      await removeQueuedRecording(recordingId);
       toast.success('Recording removed from queue');
       await loadQueuedRecordings();
     } catch (error) {
@@ -167,6 +168,7 @@ export function QueuedRecordingsList() {
               <div className="flex gap-2">
                 <Button
                   onClick={() => handleRemove(recording.id)}
+                  disabled={isSyncing || recording.status === 'uploading'}
                   variant="outline"
                   size="sm"
                   className="flex-1"

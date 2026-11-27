@@ -20,6 +20,7 @@ class TalkingPointField(BaseModel):
     placeholder: Optional[str] = Field(None, description="Placeholder text for input fields")
     description: Optional[str] = Field(None, description="Help text describing the field")
     required: Optional[bool] = Field(False, description="Whether the field is required")
+    transcription_hint: bool = Field(False, description="Use the answer as transcription hints")
     options: Optional[Union[str, List[str]]] = Field(None, description="Choices as an array or legacy comma-separated text")
 
     class Config:
@@ -208,7 +209,8 @@ class TalkingPointsService(TalkingPointsServiceInterface):
                         "placeholder": field_placeholder,
                         "description": field_description,
                         "required": bool(field_required),
-                        "options": field_options
+                        "options": field_options,
+                        **({"transcription_hint": True} if field.get("transcription_hint") is True else {}),
                     })
                 
                 # Only add sections with valid fields
@@ -260,7 +262,8 @@ class TalkingPointsService(TalkingPointsServiceInterface):
                         "placeholder": field_data.get("placeholder", ""),
                         "description": field_data.get("description", ""),
                         "required": field_data.get("required", False),
-                        "options": field_data.get("options", "")
+                        "options": field_data.get("options", ""),
+                        **({"transcription_hint": True} if field_data.get("transcription_hint") is True else {}),
                     }
                     
                     # Ensure value is properly typed
@@ -325,7 +328,8 @@ class TalkingPointsService(TalkingPointsServiceInterface):
                             "placeholder": field.get("placeholder", ""),
                             "description": field.get("description", ""),
                             "required": field.get("required", False),
-                            "options": field.get("options", "")
+                            "options": field.get("options", ""),
+                            **({"transcription_hint": True} if field.get("transcription_hint") is True else {}),
                         }
                         normalized_fields.append(normalized_field)
                     if normalized_fields:

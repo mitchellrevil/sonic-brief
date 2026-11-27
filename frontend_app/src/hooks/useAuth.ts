@@ -1,4 +1,4 @@
-import { useAuthSession } from "@/features/auth/hooks/useAuthSession";
+import { useAuthSession } from "@/shared/session/hooks/useAuthSession";
 
 /**
  * Hook to access authentication status using cookie-based sessions.

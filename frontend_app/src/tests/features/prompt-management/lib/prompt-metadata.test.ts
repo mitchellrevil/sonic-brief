@@ -3,7 +3,7 @@ import {
   getPromptMetadataBadgeText,
   hasPromptMetadataDisclaimer,
   normalizePromptMetadata,
-} from "@/features/prompt-management/lib/prompt-metadata";
+} from "@/shared/data/templates/prompt-metadata";
 
 describe("prompt metadata", () => {
   it("normalizes missing disclaimer flags to false", () => {

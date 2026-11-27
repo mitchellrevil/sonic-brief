@@ -12,6 +12,9 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from datetime import datetime, timezone
 import asyncio
+from itertools import count
+from azure.core.exceptions import ServiceRequestError, ServiceResponseError
+from azure.cosmos.exceptions import CosmosHttpResponseError, CosmosResourceNotFoundError
 
 
 # Mark all tests as component tests
@@ -27,6 +30,7 @@ def mock_cosmos():
     """Create a mock CosmosService."""
     cosmos = AsyncMock()
     cosmos.auth_container = MagicMock()
+    cosmos.auth_container.read = AsyncMock(return_value={"id": "voice_auth"})
     cosmos.get_container = MagicMock(return_value=cosmos.auth_container)
     return cosmos
 
@@ -50,12 +54,6 @@ class TestGetSystemHealth:
     @pytest.mark.asyncio
     async def test_returns_healthy_when_all_services_ok(self, system_health_service, mock_cosmos):
         """Given all services healthy, when getting health, then returns healthy status."""
-        # Mock database query returning quickly
-        async def mock_query(*args, **kwargs):
-            yield {"id": "test"}
-        
-        mock_cosmos.auth_container.query_items.return_value = mock_query()
-        
         result = await system_health_service.get_system_health()
         
         assert result is not None
@@ -65,11 +63,6 @@ class TestGetSystemHealth:
     @pytest.mark.asyncio
     async def test_includes_component_status(self, system_health_service, mock_cosmos):
         """Given health check, when getting health, then includes component statuses."""
-        async def mock_query(*args, **kwargs):
-            yield {"id": "test"}
-        
-        mock_cosmos.auth_container.query_items.return_value = mock_query()
-        
         result = await system_health_service.get_system_health()
         
         assert "components" in result or "services" in result or "checks" in result
@@ -77,12 +70,6 @@ class TestGetSystemHealth:
     @pytest.mark.asyncio
     async def test_handles_database_timeout(self, system_health_service, mock_cosmos):
         """Given database timeout, when getting health, then reports degraded status."""
-        async def slow_query(*args, **kwargs):
-            await asyncio.sleep(10)  # Simulate very slow response
-            yield {"id": "test"}
-        
-        mock_cosmos.auth_container.query_items.return_value = slow_query()
-        
         with patch.object(system_health_service, "_test_database_health", new_callable=AsyncMock) as mock_db:
             mock_db.return_value = {"status": "unhealthy", "error": "Timeout"}
             result = await system_health_service.get_system_health()
@@ -128,47 +115,116 @@ class TestApiResponseTime:
 
 class TestDatabaseHealth:
     """Tests for database health checking."""
-    
+
+    @pytest.fixture(autouse=True)
+    def clock(self):
+        clock = MagicMock()
+        clock.time.side_effect = count(100.0, 0.001)
+        with patch("app.services.monitoring.system_health_service.time", clock):
+            yield clock
+
     @pytest.mark.asyncio
-    async def test_returns_healthy_for_successful_query(self, system_health_service, mock_cosmos):
-        """Given working database, when testing health, then returns healthy."""
-        async def mock_query(*args, **kwargs):
-            yield {"id": "test"}
-        
-        mock_cosmos.auth_container.query_items.return_value = mock_query()
-        
-        if hasattr(system_health_service, "_test_database_health"):
-            result = await system_health_service._test_database_health()
-            assert result.get("status") in ("healthy", "ok", True) or "response_time" in result
-    
+    async def test_reads_container_metadata_without_querying_documents(
+        self, system_health_service, mock_cosmos
+    ):
+        result = await system_health_service.get_system_health()
+
+        assert result["services"]["database"] == "healthy"
+        assert result["metrics"]["database_response_time_ms"] > 0
+        mock_cosmos.get_container.assert_called_once_with("auth")
+        mock_cosmos.auth_container.read.assert_awaited_once_with()
+        mock_cosmos.auth_container.query_items.assert_not_called()
+
     @pytest.mark.asyncio
-    async def test_returns_unhealthy_on_query_exception(self, system_health_service, mock_cosmos):
-        """Given database error, when testing health, then returns unhealthy."""
-        mock_cosmos.auth_container.query_items.side_effect = RuntimeError("Connection failed")
-        
-        if hasattr(system_health_service, "_test_database_health"):
-            result = await system_health_service._test_database_health()
-            # Should either return unhealthy status or raise handled exception
-            assert result is not None or True  # Just ensure no unhandled exception
-    
+    @pytest.mark.parametrize(
+        "failure",
+        [
+            CosmosHttpResponseError(status_code=400, message="Bad request"),
+            CosmosHttpResponseError(status_code=403, message="Forbidden"),
+            CosmosResourceNotFoundError(message="Container not found"),
+            CosmosHttpResponseError(status_code=429, message="Throttled"),
+            CosmosHttpResponseError(status_code=503, message="Unavailable"),
+            ServiceRequestError("Connection failed"),
+            ServiceResponseError("Connection interrupted"),
+            RuntimeError("Database not initialised"),
+            OSError("Connection timed out"),
+        ],
+        ids=[
+            "bad-request",
+            "forbidden",
+            "missing-container",
+            "throttled",
+            "unavailable",
+            "connection-failed",
+            "response-failed",
+            "not-initialised",
+            "timeout",
+        ],
+    )
+    async def test_reports_database_unavailable_on_read_failure(
+        self, system_health_service, mock_cosmos, failure
+    ):
+        mock_cosmos.auth_container.read.side_effect = failure
+
+        result = await system_health_service.get_system_health()
+
+        assert result["services"]["database"] == "unavailable"
+        assert result["metrics"]["database_response_time_ms"] == -1.0
+        assert result["status"] == "unhealthy"
+
     @pytest.mark.asyncio
-    async def test_caches_database_health_result(self, system_health_service, mock_cosmos):
-        """Given recent health check, when checking again, then uses cache."""
-        async def mock_query(*args, **kwargs):
-            yield {"id": "test"}
-        
-        mock_cosmos.auth_container.query_items.return_value = mock_query()
-        
-        if hasattr(system_health_service, "_test_database_health"):
-            # First call
-            await system_health_service._test_database_health()
-            
-            # Reset mock to track second call
-            mock_cosmos.auth_container.query_items.reset_mock()
-            mock_cosmos.auth_container.query_items.return_value = mock_query()
-            
-            # Second call within cache window - might use cache
-            await system_health_service._test_database_health()
+    async def test_caches_successful_read_within_five_seconds(
+        self, system_health_service, mock_cosmos
+    ):
+        first = await system_health_service.get_system_health()
+        second = await system_health_service.get_system_health()
+
+        mock_cosmos.auth_container.read.assert_awaited_once()
+        assert second["services"]["database"] == "healthy"
+        assert (
+            second["metrics"]["database_response_time_ms"]
+            == first["metrics"]["database_response_time_ms"]
+        )
+
+    @pytest.mark.asyncio
+    async def test_expired_cache_checks_database_and_reports_new_failure(
+        self, system_health_service, mock_cosmos, clock
+    ):
+        await system_health_service.get_system_health()
+        clock.time.side_effect = count(106.0, 0.001)
+        mock_cosmos.auth_container.read.side_effect = ServiceRequestError("Connection lost")
+
+        result = await system_health_service.get_system_health()
+
+        assert mock_cosmos.auth_container.read.await_count == 2
+        assert result["services"]["database"] == "unavailable"
+        assert result["metrics"]["database_response_time_ms"] == -1.0
+
+    @pytest.mark.asyncio
+    async def test_monitoring_reports_failure_then_recovers_on_next_read(
+        self, system_health_service, mock_cosmos
+    ):
+        mock_cosmos.auth_container.read.side_effect = [
+            ServiceRequestError("Connection lost"),
+            {"id": "voice_auth"},
+        ]
+        database_statuses = []
+
+        async def finish_monitoring_cycle(_):
+            health = await system_health_service.get_system_health()
+            database_statuses.append(health["services"]["database"])
+            if len(database_statuses) == 2:
+                raise asyncio.CancelledError
+
+        with patch(
+            "app.services.monitoring.system_health_service.asyncio.sleep",
+            side_effect=finish_monitoring_cycle,
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await system_health_service._monitoring_loop()
+
+        assert database_statuses == ["unavailable", "healthy"]
+        assert mock_cosmos.auth_container.read.await_count == 2
 
 
 # ============================================================================
@@ -225,11 +281,6 @@ class TestMemoryUsage:
     @pytest.mark.asyncio
     async def test_includes_memory_info(self, system_health_service, mock_cosmos):
         """Given health check, when getting health, then includes memory info."""
-        async def mock_query(*args, **kwargs):
-            yield {"id": "test"}
-        
-        mock_cosmos.auth_container.query_items.return_value = mock_query()
-        
         result = await system_health_service.get_system_health()
         
         # Memory info might be in result or components

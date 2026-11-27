@@ -1,17 +1,24 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
-import { RecordingDetailsPage } from "@/features/recordings/ui/RecordingDetails/RecordingDetailsPage";
+import { RecordingDetailsPage } from "@/features/recordings/views";
+import { TeamsMeetingPreviewPage } from "@/workflows/recording-library/ui/TeamsMeetingPreviewPage";
 import { PermissionLevel } from "@/types/permissions";
 
 export const Route = createFileRoute("/_layout/audio-recordings/$id")({
   component: RecordingDetailsComponent,
   validateSearch: z.object({
-    from: z.enum(["files", "shared", "all-files"]).optional().default("files"),
+    // This only selects the back link; a malformed value must not block access.
+    from: z
+      .enum(["files", "shared", "all-files"])
+      .optional()
+      .default("files")
+      .catch("files"),
   }),
 });
 
 function RecordingDetailsComponent() {
+  const { id } = Route.useParams();
   const { from } = Route.useSearch();
   const backTo =
     from === "shared"
@@ -22,7 +29,9 @@ function RecordingDetailsComponent() {
 
   return (
     <PermissionGuard requiredPermission={PermissionLevel.USER}>
-      <RecordingDetailsPage backTo={backTo} />
+      {id.startsWith("teams:")
+        ? <TeamsMeetingPreviewPage meetingId={id.slice("teams:".length)} />
+        : <RecordingDetailsPage backTo={backTo} />}
     </PermissionGuard>
   );
 }

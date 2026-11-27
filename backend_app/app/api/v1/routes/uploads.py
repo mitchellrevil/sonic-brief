@@ -1,4 +1,4 @@
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import JSONResponse
@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from ....core.auth import get_current_user
 from ....core.rate_limit import upload_limit
 from ....deps import get_upload_workflow_service
-from ....schemas.uploads import RecordingConsentEvidenceRequest, UploadCompleteRequest, UploadTokenRequest
+from ....schemas.uploads import AttachmentUploadCompleteRequest, RecordingConsentEvidenceRequest, UploadCompleteRequest, UploadTokenRequest, UploadRenewalRequest
 from ....services.uploads.upload_workflow_service import UploadWorkflowService
 
 
@@ -31,15 +31,36 @@ async def request_upload_token(
         filename=body.filename,
         file_size=body.file_size,
         current_user=current_user,
+        **({"action_id": body.action_id} if body.action_id else {}),
+    )
+
+
+@router.post("/renew-token")
+async def renew_upload_token(
+    body: UploadRenewalRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    upload_workflow: UploadWorkflowService = Depends(get_upload_workflow_service),
+) -> dict[str, Any]:
+    return await upload_workflow.renew_upload_token(
+        upload_grant=body.upload_grant, action_id=body.action_id, current_user=current_user,
     )
 
 
 @router.post("/complete")
 async def complete_direct_upload(
-    body: UploadCompleteRequest,
+    body: AttachmentUploadCompleteRequest | UploadCompleteRequest,
     current_user: dict[str, Any] = Depends(get_current_user),
     upload_workflow: UploadWorkflowService = Depends(get_upload_workflow_service),
 ):
+    if isinstance(body, AttachmentUploadCompleteRequest):
+        draft = await upload_workflow.complete_direct_upload(
+            blob_url=body.blob_url,
+            filename=body.attachment.filename,
+            current_user=current_user,
+            attachment=body.attachment,
+        )
+        return _created_job_response(draft)
+
     created_job = await upload_workflow.complete_direct_upload(
         blob_url=body.blob_url,
         filename=body.filename,
@@ -50,6 +71,7 @@ async def complete_direct_upload(
         audio_duration_seconds=body.audio_duration_seconds,
         audio_duration_minutes=body.audio_duration_minutes,
         recording_settings=body.recording_settings,
+        teams_event_id=body.teams_event_id,
         recording_consent=(
             body.recording_consent.model_dump(mode="json")
             if body.recording_consent
@@ -66,6 +88,7 @@ async def upload_job_file(
     prompt_subcategory_id: Optional[str] = Form(None),
     pre_session_form_data: Optional[str] = Form(None),
     recording_consent: Optional[str] = Form(None),
+    teams_event_id: Annotated[Optional[str], Form(min_length=1, max_length=2048)] = None,
     current_user: dict[str, Any] = Depends(get_current_user),
     upload_workflow: UploadWorkflowService = Depends(get_upload_workflow_service),
 ):
@@ -75,6 +98,7 @@ async def upload_job_file(
         prompt_category_id=prompt_category_id,
         prompt_subcategory_id=prompt_subcategory_id,
         pre_session_form_data=pre_session_form_data,
+        teams_event_id=teams_event_id,
         recording_consent=(
             RecordingConsentEvidenceRequest.model_validate_json(recording_consent).model_dump(mode="json")
             if recording_consent

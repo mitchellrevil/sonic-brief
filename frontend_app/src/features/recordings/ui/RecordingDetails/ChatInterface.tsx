@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
+import { exposeFeature } from "@/lib/telemetry";
 import { Button } from '@/components/ui/button';
 import { useRecordingAnalysisChat } from '@/features/recordings/agent-chat/useRecordingAnalysisChat';
 import { DesktopChatPanel } from '@/components/chat/DesktopChatPanel';
@@ -51,7 +52,12 @@ export function ChatInterface({ jobId, isMobile, isTinyScreen, isOpen: isOpenPro
     handleApproveTool,
     handleRejectTool,
     handleClearHistory,
+    handleCancel,
   } = useRecordingAnalysisChat({ jobId, onAnalysisUpdated });
+
+  useEffect(() => {
+    if (isOpen) exposeFeature("analysis_chat", { job_id: jobId });
+  }, [isOpen, jobId]);
 
   // Hide chat button on mobile - parent controls visibility
   if (!isOpen && isMobile) {
@@ -84,7 +90,7 @@ export function ChatInterface({ jobId, isMobile, isTinyScreen, isOpen: isOpenPro
         onApproveTool={handleApproveTool}
         onRejectTool={handleRejectTool}
         isTinyScreen={isTinyScreen}
-        onClose={() => changeOpen(false)}
+        onClose={() => { handleCancel(); changeOpen(false); }}
         onClearHistory={handleClearHistory}
         onSubmit={handleSubmit}
         messagesEndRef={messagesEndRef}
@@ -105,7 +111,7 @@ export function ChatInterface({ jobId, isMobile, isTinyScreen, isOpen: isOpenPro
       onRejectTool={handleRejectTool}
       isExpanded={isExpanded}
       onToggleExpanded={() => setIsExpanded(!isExpanded)}
-      onClose={() => changeOpen(false)}
+      onClose={() => { handleCancel(); changeOpen(false); }}
       onClearHistory={handleClearHistory}
       onSubmit={handleSubmit}
       messagesEndRef={messagesEndRef}

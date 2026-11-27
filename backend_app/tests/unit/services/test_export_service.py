@@ -201,6 +201,7 @@ async def test_batch_lookups_use_archived_prompt_references():
     }
     user_repository = MagicMock()
     user_repository.get_by_id = AsyncMock(return_value={"email": "user@example.com"})
+    user_repository.get_contact_details = AsyncMock(return_value={"u1": {"email": "user@example.com"}})
     svc = build_export_service(
         cosmos,
         analytics,
@@ -216,6 +217,22 @@ async def test_batch_lookups_use_archived_prompt_references():
     assert categories == {"c1": "Deleted category"}
     assert templates["s1"]["name"] == "Deleted template"
     prompt_store.get_template_reference.assert_awaited_once_with("s1")
+
+
+@pytest.mark.asyncio
+async def test_export_contact_batch_preserves_blank_missing_emails_and_point_fallback():
+    users = MagicMock()
+    users.get_contact_details = AsyncMock(return_value={'u1': {'email': 'user@example.com'},
+                                                       'u2': {'preferred_username': 'not-csv-email'}})
+    svc = build_export_service(MagicMock(), MagicMock(), user_repository=users)
+    result, _, _ = await svc._batch_fetch_export_lookups(user_ids={'u1', 'u2', 'missing'},
+                                                       category_ids=set(), subcategory_ids=set())
+    assert result == {'u1': 'user@example.com', 'u2': '', 'missing': ''}
+    users.get_by_id.assert_not_called()
+    users.get_contact_details.side_effect = RuntimeError('Query unavailable')
+    users.get_by_id = AsyncMock(return_value={'email': 'fallback@example.com'})
+    result, _, _ = await svc._batch_fetch_export_lookups(user_ids={'u1'}, category_ids=set(), subcategory_ids=set())
+    assert result == {'u1': 'fallback@example.com'}
 
 
 @pytest.mark.asyncio
@@ -346,3 +363,23 @@ def test_check_user_matches_filters_small():
     user = {"id": "u1", "permission": "admin", "is_active": True, "created_at": '2024-01-02T00:00:00Z'}
     assert svc._check_user_matches_filters(user, {"permission": "admin"}) is True
     assert svc._check_user_matches_filters(user, {"is_active": False}) is False
+
+
+@pytest.mark.parametrize("value, expected", [
+    (1672531200, "2023-01-01 00:00:00 UTC"),
+    (1672531200000, "2023-01-01 00:00:00 UTC"),
+    ("2023-01-01T01:00:00+01:00", "2023-01-01 00:00:00 UTC"),
+    (0, "1970-01-01 00:00:00 UTC"),
+])
+def test_numeric_and_offset_dates_are_rendered_in_utc(value, expected):
+    service = build_export_service(MagicMock(), MagicMock())
+    assert service._format_datetime(value) == expected
+
+
+def test_date_filter_accepts_numeric_created_dates_and_naive_boundaries():
+    service = build_export_service(MagicMock(), MagicMock())
+    users = [{"id": "seconds", "created_at": 1672531200},
+             {"id": "milliseconds", "created_at": 1672531200000},
+             {"id": "invalid", "created_at": "invalid"}]
+    assert [u["id"] for u in service._filter_by_date_range(
+        users, "2023-01-01T00:00:00", "2023-01-02T00:00:00")] == ["seconds", "milliseconds"]

@@ -290,7 +290,14 @@ async def test_delete_folder_records_actor_for_safe_archive():
 @pytest.mark.asyncio
 async def test_restore_replaces_the_template_and_keeps_pre_and_post_versions():
     current = {**_template(1), "prompts": {"summary": "Current"}}
-    restored = {**current, "prompts": {"summary": "Approved"}}
+    restored = {
+        **current,
+        "folder_id": "historical-folder",
+        "business_unit_id": "historical-bu",
+        "prompts": {"summary": "Approved"},
+        "transcription_phrases": ["EHCP"],
+        "pre_session_talking_points": [{"fields": [{"name": "attendees", "label": "Attendees", "type": "text", "transcription_hint": True}]}],
+    }
     catalog = _catalog([])
     catalog.store.get_template.return_value = current
     catalog.store.replace_template.return_value = restored
@@ -317,8 +324,51 @@ async def test_restore_replaces_the_template_and_keeps_pre_and_post_versions():
     replacement = catalog.store.replace_template.await_args.args[0]
     assert replacement["id"] == current["id"]
     assert replacement["prompts"] == {"summary": "Approved"}
+    assert replacement["transcription_phrases"] == ["EHCP"]
+    assert replacement["pre_session_talking_points"][0]["fields"][0]["transcription_hint"] is True
+    assert replacement["folder_id"] == current["folder_id"]
+    assert replacement["business_unit_id"] == current["business_unit_id"]
     actions = [
         call.args[0]["source_action"]
         for call in catalog.version_repository.create_version.await_args_list
     ]
     assert actions == ["restore_pre", "restore_post"]
+
+
+@pytest.mark.asyncio
+async def test_editor_cannot_delete_business_unit_root():
+    catalog = _catalog([])
+    root = {"id": "bu-1", "parent_id": None}
+    catalog.store.get_folder.return_value = root
+    catalog.permission_service.can_manage_business_units.return_value = False
+    editor = {
+        "id": "editor-1",
+        "permission": "editor",
+        "business_unit_ids": ["bu-1"],
+    }
+
+    from app.core.errors.domain import ApplicationError
+
+    with pytest.raises(ApplicationError) as error:
+        await catalog.delete_folder(root["id"], current_user=editor)
+
+    assert error.value.status_code == 403
+    catalog.store.delete_folder_and_templates.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_editor_can_delete_folder_inside_assigned_business_unit():
+    catalog = _catalog([])
+    folder = {"id": "folder-1", "parent_id": "bu-1"}
+    catalog.store.get_folder.return_value = folder
+    catalog.permission_service.can_edit_folder = AsyncMock(return_value=True)
+    catalog.permission_service.can_manage_business_units.return_value = False
+    editor = {
+        "id": "editor-1",
+        "permission": "editor",
+        "business_unit_ids": ["bu-1"],
+    }
+
+    await catalog.delete_folder(folder["id"], current_user=editor)
+
+    catalog.store.delete_folder_and_templates.assert_awaited_once_with(folder["id"], deleted_by_user_id=editor["id"])

@@ -11,7 +11,10 @@ import {
   Share2,
   Trash2,
 } from "lucide-react";
+import { getTeamsEventId } from "../data/recording-source";
+import { normalizeRecordingStatus } from "../data/recording-status";
 import type { ReactNode } from "react";
+import type { RecordingSummary } from "../data/summary";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -27,48 +30,22 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { EditableDisplayName } from "@/components/ui/editable-display-name";
+import { RecordingNameEditor } from "@/features/recordings/ui/RecordingNameEditor";
 import { StatusBadge } from "@/components/ui/status-badge";
+import {
+  FILE_EXPIRY_WARNING_DAYS,
+  FILE_RETENTION_DAYS,
+} from "@/config/retention";
 import { formatDateTime, formatDuration, parseDate } from "@/lib/date-utils";
 import { getDisplayName } from "@/lib/display-name-utils";
 import { cn } from "@/lib/utils";
 
+
 export type RecordingCardLayout = "card" | "list";
 export type RecordingDetailsSource = "files" | "shared" | "all-files";
 
-type RecordingStatus =
-  | "completed"
-  | "processing"
-  | "uploaded"
-  | "pending"
-  | "transcribing"
-  | "transcribed"
-  | "analysing"
-  | "failed"
-  | "error"
-  | "queued"
-  | "default";
-
-type RecordingTimestamp = string | number | null | undefined;
-
 export interface AudioRecordingCardProps {
-  recording: {
-    id: string;
-    displayname?: string;
-    display_name?: string;
-    file_name?: string;
-    filename?: string;
-    file_path?: string;
-    status?: RecordingStatus | string;
-    created_at?: RecordingTimestamp;
-    updated_at?: RecordingTimestamp;
-    audio_duration_seconds?: number | null;
-    user_id?: string;
-    user_email?: string;
-    _ts?: number;
-    ttl?: number | null;
-    _isQueued?: boolean;
-  };
+  recording: RecordingSummary;
   layout?: RecordingCardLayout;
   isEditable?: boolean;
   ownerLabel?: string;
@@ -123,13 +100,13 @@ const AudioRecordingCardComponent = ({
       : null;
   const createdDate = parseDate(recording.created_at);
   const updatedDate = parseDate(recording.updated_at);
-  const expiry = getExpiry(recording._ts, recording.ttl);
+  const expiry = getExpiry(recording);
   const shouldShowUpdated = Boolean(
     updatedDate &&
     (!createdDate || updatedDate.getTime() >= createdDate.getTime()),
   );
-  const status = normalizeStatus(recording.status);
-  const isQueued = recording._isQueued || status === "queued";
+  const status = normalizeRecordingStatus(recording.status);
+  const isQueued = status === "queued" && !recording.file_path;
   const canRetry =
     Boolean(onRetryProcessing) &&
     !isQueued &&
@@ -161,7 +138,10 @@ const AudioRecordingCardComponent = ({
         status === "transcribing"
       }
     >
-      {statusLabel}
+      {statusLabel ??
+        (getTeamsEventId(recording) && status === "completed"
+          ? "Processed"
+          : undefined)}
     </StatusBadge>
   );
 
@@ -177,6 +157,7 @@ const AudioRecordingCardComponent = ({
         </span>
       )}
       {ownerLabel && <ContextLabel label={ownerLabel} />}
+      {getTeamsEventId(recording) && <ContextLabel label="Microsoft Teams" />}
       {sharingLabel && <ContextLabel label={sharingLabel} />}
       {retryPending && (
         <span className="text-muted-foreground text-xs">Retrying...</span>
@@ -190,7 +171,7 @@ const AudioRecordingCardComponent = ({
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           {isEditable ? (
-            <EditableDisplayName
+            <RecordingNameEditor
               job={recording}
               className="min-w-0 flex-1 text-sm leading-snug font-semibold"
             />
@@ -331,27 +312,6 @@ const AudioRecordingCardComponent = ({
   );
 };
 
-function normalizeStatus(status: string | undefined): RecordingStatus {
-  const knownStatuses: Array<RecordingStatus> = [
-    "completed",
-    "processing",
-    "uploaded",
-    "pending",
-    "transcribing",
-    "transcribed",
-    "analysing",
-    "failed",
-    "error",
-    "queued",
-    "default",
-  ];
-
-  const normalizedStatus = status?.toLowerCase() as RecordingStatus | undefined;
-  return normalizedStatus && knownStatuses.includes(normalizedStatus)
-    ? normalizedStatus
-    : "default";
-}
-
 function ContextLabel({ label }: { label: string }) {
   return (
     <span
@@ -385,32 +345,29 @@ function MetadataItem({
   );
 }
 
-function getExpiry(
-  updatedAtSeconds: number | undefined,
-  ttlSeconds: number | null | undefined,
-) {
-  if (
-    !Number.isFinite(updatedAtSeconds) ||
-    !Number.isFinite(ttlSeconds) ||
-    (ttlSeconds ?? 0) <= 0
-  ) {
-    return null;
-  }
-
+function getExpiry(recording: RecordingSummary) {
+  const fixedDeadline = parseDate(recording.expires_at);
+  const createdDate = parseDate(recording.created_at);
+  // Legacy jobs use creation time, never the mutable Cosmos timestamp.
   const expiresAt =
-    ((updatedAtSeconds as number) + (ttlSeconds as number)) * 1000;
+    fixedDeadline?.getTime() ??
+    ((recording.ttl ?? 0) > 0 && createdDate
+      ? createdDate.getTime() + FILE_RETENTION_DAYS * 86_400_000
+      : NaN);
+  if (!Number.isFinite(expiresAt)) return null;
   const remainingMs = expiresAt - Date.now();
-  const warningWindowMs = 15 * 86_400_000;
+  const warningWindowMs = FILE_EXPIRY_WARNING_DAYS * 86_400_000;
 
   if (remainingMs >= warningWindowMs) {
     return null;
   }
 
   const days = Math.max(0, Math.ceil(remainingMs / 86_400_000));
-  const daysLabel = `${days} ${days === 1 ? "day" : "days"}`;
+  const daysLabel =
+    remainingMs <= 0 ? "Expired" : `${days} ${days === 1 ? "day" : "days"}`;
   const expiryDate = formatDateTime(expiresAt);
   const hoverText =
-    days === 0
+    remainingMs <= 0
       ? `This recording has reached its expiry time (${expiryDate}).`
       : `This recording expires in ${daysLabel} (${expiryDate}).`;
 
@@ -434,7 +391,7 @@ function ExpiryMetadata({
     >
       <dt className="flex items-center gap-1">
         <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-        Expires:
+        {daysLabel !== "Expired" && "Expires:"}
       </dt>
       <dd className="font-medium whitespace-nowrap">
         <time dateTime={new Date(expiresAt).toISOString()}>{daysLabel}</time>
@@ -570,33 +527,4 @@ function RecordingActions({
   );
 }
 
-export const AudioRecordingCard = memo(
-  AudioRecordingCardComponent,
-  (prevProps, nextProps) => {
-    return (
-      prevProps.recording.id === nextProps.recording.id &&
-      prevProps.recording.status === nextProps.recording.status &&
-      prevProps.recording.displayname === nextProps.recording.displayname &&
-      prevProps.recording.display_name === nextProps.recording.display_name &&
-      prevProps.recording.file_name === nextProps.recording.file_name &&
-      prevProps.recording.created_at === nextProps.recording.created_at &&
-      prevProps.recording.updated_at === nextProps.recording.updated_at &&
-      prevProps.recording.audio_duration_seconds ===
-        nextProps.recording.audio_duration_seconds &&
-      prevProps.recording._ts === nextProps.recording._ts &&
-      prevProps.recording.ttl === nextProps.recording.ttl &&
-      prevProps.layout === nextProps.layout &&
-      prevProps.ownerLabel === nextProps.ownerLabel &&
-      prevProps.accessLabel === nextProps.accessLabel &&
-      prevProps.sharingLabel === nextProps.sharingLabel &&
-      prevProps.message === nextProps.message &&
-      prevProps.retryPending === nextProps.retryPending &&
-      prevProps.className === nextProps.className &&
-      prevProps.isEditable === nextProps.isEditable &&
-      prevProps.primaryAction === nextProps.primaryAction &&
-      prevProps.statusLabel === nextProps.statusLabel &&
-      prevProps.durationDescription === nextProps.durationDescription &&
-      prevProps.metadataItems === nextProps.metadataItems
-    );
-  },
-);
+export const AudioRecordingCard = memo(AudioRecordingCardComponent);

@@ -24,10 +24,12 @@ except ImportError:
 
 
 class FileUtils:
+    MAX_UPLOAD_BYTES = 1024**3
     AUDIO_EXTENSIONS = {
         "wav": "audio/wav",
         "mp3": "audio/mpeg",
         "m4a": "audio/mp4",
+        "mp4": "video/mp4",
         "aac": "audio/aac",
         "ogg": "audio/ogg",
         "flac": "audio/flac",
@@ -251,8 +253,8 @@ class FileUtils:
 
     @classmethod
     def _is_safe_audio_content(cls, file_path: str, file_extension: str) -> bool:
-        if not cls._is_safe_upload_content(file_path, file_extension):
-            return False
+        # Binary audio can contain incidental text patterns. Validate its format
+        # without scanning the media payload for executable-looking strings.
         with open(file_path, "rb") as file_handle:
             head = file_handle.read(4096)
         return cls._matches_audio_signature(file_extension, head, file_path)
@@ -266,6 +268,7 @@ class FileUtils:
             "wav": lambda data: data.startswith(b"RIFF"),
             "mp3": lambda data: data.startswith(b"ID3") or (len(data) > 1 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0),
             "m4a": lambda data: b"ftyp" in data[:32],
+            "mp4": lambda data: data[4:8] == b"ftyp",
             "aac": lambda data: len(data) > 1 and data[0] == 0xFF and (data[1] & 0xF6) == 0xF0,
             "ogg": lambda data: data.startswith(b"OggS"),
             "flac": lambda data: data.startswith(b"fLaC"),
@@ -279,7 +282,9 @@ class FileUtils:
         if MUTAGEN_AVAILABLE:
             try:
                 audio_file = MutagenFile(file_path)
-                return bool(audio_file and getattr(audio_file, "info", None))
+                # Mutagen objects without metadata tags are falsey even when
+                # they contain recognized audio and valid stream information.
+                return audio_file is not None and getattr(audio_file, "info", None) is not None
             except Exception:
                 return False
 

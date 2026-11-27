@@ -13,7 +13,7 @@ describe("buildAnalyticsInsights", () => {
           {
             id: "record-1",
             user_id: "u-1",
-            email: "alex@example.org",
+            email: "alex@Example Council.gov.uk",
             timestamp: "2026-02-15T09:00:00Z",
             audio_duration_minutes: 20,
             file_name: "review.wav",
@@ -22,7 +22,7 @@ describe("buildAnalyticsInsights", () => {
           {
             id: "record-2",
             user_id: "u-2",
-            email: "bella@example.org",
+            email: "bella@Example Council.gov.uk",
             timestamp: "2026-02-16T11:00:00Z",
             audio_duration_minutes: 5,
             file_name: "handover.wav",
@@ -32,13 +32,13 @@ describe("buildAnalyticsInsights", () => {
         users: [
           {
             user_id: "u-1",
-            email: "alex@example.org",
+            email: "alex@Example Council.gov.uk",
             total_jobs: 6,
             total_minutes: 52,
           },
           {
             user_id: "u-2",
-            email: "bella@example.org",
+            email: "bella@Example Council.gov.uk",
             total_jobs: 2,
             total_minutes: 8,
           },
@@ -73,8 +73,8 @@ describe("buildAnalyticsInsights", () => {
 
     const insights = buildAnalyticsInsights(analytics);
 
-    expect(insights.topUsers[0]?.email).toBe("alex@example.org");
-    expect(insights.lowerUsers[0]?.email).toBe("bella@example.org");
+    expect(insights.topUsers[0]?.email).toBe("alex@Example Council.gov.uk");
+    expect(insights.lowerUsers[0]?.email).toBe("bella@Example Council.gov.uk");
     expect(insights.coverage.trackedUsers).toBe(2);
     expect(insights.coverage.knownUsers).toBe(4);
     expect(insights.coverage.note).toContain("Only 2 of 4 users");
@@ -93,14 +93,14 @@ describe("buildAnalyticsInsights", () => {
             user_id: "u-3",
             timestamp: "2026-03-03T08:30:00Z",
             audio_duration_minutes: 12.5,
-            email: "case.worker@example.org",
+            email: "case.worker@Example Council.gov.uk",
           },
           {
             id: "record-2",
             user_id: "u-3",
             timestamp: "2026-03-04T10:30:00Z",
             audio_duration_minutes: 7.5,
-            email: "case.worker@example.org",
+            email: "case.worker@Example Council.gov.uk",
           },
         ],
         total_minutes: 20,

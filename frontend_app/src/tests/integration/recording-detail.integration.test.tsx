@@ -143,7 +143,7 @@ describe('Recording Detail Integration Tests', () => {
   const user = userEvent.setup();
 
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: 'warn' });
+    server.listen({ onUnhandledFrame: 'warn' });
   });
 
   afterEach(() => {

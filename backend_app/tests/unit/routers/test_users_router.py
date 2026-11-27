@@ -4,12 +4,14 @@ import pytest
 
 from app.api.v1.routes.users import (
     add_user_to_business_unit,
+    acknowledge_editor_usage_agreement,
     change_user_password,
     delete_user,
     get_all_users,
     get_user_by_email,
     get_user_by_id,
     register_user,
+    reset_editor_usage_agreement,
     search_users,
     search_support_contacts,
     self_assign_to_business_units,
@@ -17,7 +19,7 @@ from app.api.v1.routes.users import (
     update_my_favourite_prompt,
 )
 from app.api.v1.routes.users import router
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, require_admin
 from app.schemas.users import (
     AddUserToBusinessUnitRequest,
     ChangePasswordRequest,
@@ -159,6 +161,39 @@ async def test_update_user_delegates_to_workflow():
 
 
 @pytest.mark.asyncio
+async def test_reset_editor_usage_agreement_delegates_to_workflow():
+    workflow_service = AsyncMock()
+    workflow_service.reset_editor_usage_agreement.return_value = {
+        "status": 200,
+        "data": {
+            "editor_usage_agreement_accepted": False,
+            "editor_usage_agreement_accepted_at": None,
+        },
+    }
+
+    result = await reset_editor_usage_agreement(
+        user_id="u1",
+        current_user={"id": "admin-1"},
+        workflow_service=workflow_service,
+    )
+
+    assert result["data"]["editor_usage_agreement_accepted"] is False
+    workflow_service.reset_editor_usage_agreement.assert_awaited_once_with(
+        user_id="u1"
+    )
+
+
+def test_reset_editor_usage_agreement_route_requires_admin():
+    route = next(
+        route
+        for route in router.routes
+        if route.path == "/auth/users/{user_id}/editor-usage-agreement/reset"
+    )
+
+    assert require_admin in {dependency.call for dependency in route.dependant.dependencies}
+
+
+@pytest.mark.asyncio
 async def test_change_user_password_delegates_to_workflow():
     workflow_service = AsyncMock()
     workflow_service.change_user_password.return_value = {"status": "success"}
@@ -214,6 +249,43 @@ async def test_self_assign_to_business_units_delegates_to_workflow():
         payload=payload,
         current_user=current_user,
     )
+
+
+@pytest.mark.asyncio
+async def test_acknowledge_editor_usage_agreement_delegates_to_workflow():
+    workflow_service = AsyncMock()
+    workflow_service.acknowledge_editor_usage_agreement.return_value = {
+        "status": 200,
+        "data": {
+            "editor_usage_agreement_accepted": True,
+            "editor_usage_agreement_accepted_at": "2026-11-01T12:00:00+00:00",
+        },
+    }
+    current_user = {"id": "editor-1"}
+
+    result = await acknowledge_editor_usage_agreement(
+        current_user=current_user,
+        workflow_service=workflow_service,
+    )
+
+    assert result["data"]["editor_usage_agreement_accepted"] is True
+    workflow_service.acknowledge_editor_usage_agreement.assert_awaited_once_with(
+        current_user=current_user,
+    )
+
+
+def test_editor_usage_agreement_route_requires_editor_permission():
+    from app.core.auth import require_editor
+
+    route = next(
+        route
+        for route in router.routes
+        if route.path == "/users/me/editor-usage-agreement"
+    )
+
+    assert require_editor in {
+        dependency.call for dependency in route.dependant.dependencies
+    }
 
 
 @pytest.mark.asyncio

@@ -35,7 +35,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@/features/recordings/data/queries", () => ({
+vi.mock("@/features/recordings/data/commands/reprocess", () => ({
   useReprocessJobMutation: () => ({
     isPending: false,
     mutateAsync: mocks.mutateAsync,

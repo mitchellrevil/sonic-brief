@@ -6,6 +6,7 @@ from typing import Optional, Dict, Any, List
 
 from fastapi import HTTPException, status, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from azure.core.exceptions import ServiceRequestError, ServiceResponseError
 from azure.cosmos.exceptions import CosmosHttpResponseError
 
 from .config import AppConfig
@@ -132,15 +133,14 @@ async def _authenticate_request(
         ) from e
     except HTTPException:
         raise
-    except CosmosHttpResponseError as e:
+    except (CosmosHttpResponseError, ServiceRequestError, ServiceResponseError) as e:
         logger.error(
             persistence_log_event,
-            status_code=e.status_code,
-            error=str(e),
-            exc_info=True,
+            status_code=getattr(e, "status_code", None),
+            error_type=type(e).__name__,
         )
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Authentication service unavailable",
         ) from e
 

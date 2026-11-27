@@ -111,10 +111,15 @@ class PromptStore:
         requested_ids = dict.fromkeys(
             folder_id for folder_id in folder_ids if folder_id
         )
-        for folder_id in requested_ids:
-            folder = await self.repository.get_folder_reference(folder_id)
-            if folder:
-                references[folder_id] = folder
+        # Keep authoritative point reads (including archived folders), but overlap
+        # their network waits in bounded groups instead of serializing every ID.
+        ids = list(requested_ids)
+        for start in range(0, len(ids), 10):
+            batch = ids[start:start + 10]
+            folders = await asyncio.gather(*(self.repository.get_folder_reference(folder_id) for folder_id in batch))
+            for folder_id, folder in zip(batch, folders):
+                if folder:
+                    references[folder_id] = folder
         return references
 
     async def get_template_reference(
@@ -184,14 +189,9 @@ class PromptStore:
         }
 
     async def get_folder(self, folder_id: str) -> Optional[Dict[str, Any]]:
-        return next(
-            (
-                dict(folder)
-                for folder in await self._folder_snapshot()
-                if folder.get("id") == folder_id
-            ),
-            None,
-        )
+        # Mutations in another API process do not invalidate our list snapshot.
+        # An ID lookup must observe persistence, including deletion and visibility changes.
+        return await self.repository.get_folder(folder_id)
 
     async def update_folder(
         self,
@@ -273,6 +273,7 @@ class PromptStore:
         prompt_metadata: Optional[Dict[str, Any]] = None,
         recording_disclaimer_enabled: bool = False,
         recording_disclaimer: Optional[str] = None,
+        transcription_phrases: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         timestamp = self._now_ms()
         business_unit_id = await self.get_business_unit_id_from_folder(folder_id)
@@ -283,6 +284,7 @@ class PromptStore:
             "folder_id": folder_id,
             "name": name,
             "prompts": prompts or {},
+            "transcription_phrases": transcription_phrases or [],
             "pre_session_talking_points": pre_session_talking_points or [],
             "in_session_talking_points": in_session_talking_points or [],
             "created_at": timestamp,
@@ -332,7 +334,10 @@ class PromptStore:
         end = offset + limit if limit is not None else total
         items = filtered[offset:end] if offset < total else []
         return {
-            "items": [self._normalize_template(item) for item in items],
+            "items": [
+                await self._template_with_inherited_business_unit(item)
+                for item in items
+            ],
             "total": total,
             "limit": limit if limit is not None else total,
             "offset": offset,
@@ -341,15 +346,10 @@ class PromptStore:
     async def get_template(
         self, template_id: str
     ) -> Optional[Dict[str, Any]]:
-        item = next(
-            (
-                template
-                for template in await self._template_snapshot()
-                if template.get("id") == template_id
-            ),
-            None,
-        )
-        return self._normalize_template(item) if item else None
+        item = await self.repository.get_meeting_type(template_id)
+        if not item:
+            return None
+        return await self._template_with_inherited_business_unit(item)
 
     async def get_template_inference_settings(
         self, template_id: str
@@ -393,18 +393,32 @@ class PromptStore:
         existing["updated_at"] = self._now_ms()
         saved = await self.repository.save_meeting_type(existing)
         self._invalidate_templates()
-        return self._normalize_template(saved)
+        return await self._template_with_inherited_business_unit(saved)
 
     async def replace_template(
         self, template: Dict[str, Any]
     ) -> Dict[str, Any]:
         saved = await self.repository.save_meeting_type(template)
         self._invalidate_templates()
-        return self._normalize_template(saved)
+        return await self._template_with_inherited_business_unit(saved)
 
     async def delete_template(self, template_id: str) -> None:
         await self.repository.delete_meeting_type(template_id)
         self._invalidate_templates()
+
+    async def _template_with_inherited_business_unit(
+        self, item: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        normalized = self._normalize_template(item)
+        # Older templates can lack the ownership field used by the editing UI.
+        # Resolve it through the same folder hierarchy as backend authorisation.
+        if not normalized.get("business_unit_id") and normalized.get("folder_id"):
+            business_unit_id = await self.get_business_unit_id_from_folder(
+                normalized["folder_id"]
+            )
+            if business_unit_id:
+                normalized["business_unit_id"] = business_unit_id
+        return normalized
 
     @staticmethod
     def _normalize_template(item: Dict[str, Any]) -> Dict[str, Any]:

@@ -51,7 +51,9 @@ def derive_queue_account_url(blob_account_url: str) -> str:
 
 
 class AzureStorageReprocessQueue:
-    """Publish durable reprocess commands through one shared Queue client."""
+    """Publish durable commands through one shared Queue client."""
+
+    queue_name = REPROCESS_QUEUE_NAME
 
     def __init__(
         self,
@@ -77,7 +79,7 @@ class AzureStorageReprocessQueue:
 
         self._queue_client = QueueClient(
             account_url=account_url,
-            queue_name=REPROCESS_QUEUE_NAME,
+            queue_name=self.queue_name,
             credential=credential,
             message_encode_policy=TextBase64EncodePolicy(),
         )
@@ -94,7 +96,7 @@ class AzureStorageReprocessQueue:
             "job_reprocess_command_enqueued",
             operation_id=command.get("operation_id"),
             job_id=command.get("job_id"),
-            queue_name=REPROCESS_QUEUE_NAME,
+            queue_name=self.queue_name,
         )
 
     async def close(self) -> None:

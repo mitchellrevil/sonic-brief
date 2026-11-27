@@ -20,7 +20,6 @@ import {
 import type { LinkOptions } from "@tanstack/react-router";
 import { useTutorialOptional } from "@/app/contexts/tutorial-context";
 import { isDevelopmentBannerEnabled } from "@/components/development-server-banner";
-import { isHelpPageEnabled } from "@/config/features";
 import { SonicBrand } from "@/components/sonic-brand";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -33,9 +32,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useAuthActions } from "@/features/auth/hooks/useAuthActions";
-import { useMicrosoftAccessToken } from "@/features/auth/hooks/useMicrosoftAccessToken";
-import { useMicrosoftProfileImage } from "@/features/auth/hooks/useMicrosoftProfileImage";
+import { useAuthActions } from "@/shared/session/hooks/useAuthActions";
+import { useMicrosoftAccessToken } from "@/shared/session/hooks/useMicrosoftAccessToken";
+import { useMicrosoftProfileImage } from "@/shared/session/hooks/useMicrosoftProfileImage";
 import { useUserPermissions } from "@/hooks/usePermissions";
 import { getStorageItem, setStorageItem } from "@/lib/storage";
 import { cn } from "@/lib/utils";
@@ -207,23 +206,13 @@ const BASE_USER_MENU_ENTRIES: ReadonlyArray<UserMenuEntry> = [
     label: "Replay Tutorial",
     action: "tutorial",
   },
-];
-
-const HELP_USER_MENU_ENTRY: UserMenuEntry = {
-  id: "help",
-  kind: "route",
-  icon: CircleHelp,
-  label: "Help",
-  to: "/help",
-};
-
-const getBaseUserMenuEntries = (): Array<UserMenuEntry> => [
-  ...BASE_USER_MENU_ENTRIES,
-  ...(isHelpPageEnabled ? [HELP_USER_MENU_ENTRY] : []),
-];
-
-const getFooterNavItems = (): Array<NavItemConfig> => [
-  ...(isHelpPageEnabled ? [HELP_NAV_ITEM] : []),
+  {
+    id: "help",
+    kind: "route",
+    icon: CircleHelp,
+    label: "Help",
+    to: "/help",
+  },
 ];
 
 interface AppSidebarProps {
@@ -306,10 +295,8 @@ export function AppSidebar({ children }: AppSidebarProps) {
     toggleSidebarLayout();
   };
 
-  const baseUserMenuEntries = getBaseUserMenuEntries();
-  const footerNavItems = getFooterNavItems();
   const userMenuEntries: Array<UserMenuEntry> = [
-    ...baseUserMenuEntries,
+    ...BASE_USER_MENU_ENTRIES,
     {
       id: "layout-toggle",
       kind: "action",
@@ -457,7 +444,7 @@ export function AppSidebar({ children }: AppSidebarProps) {
                 {visibleMobileMoreSections.map(renderMobileSection)}
 
                 <DropdownMenuSeparator />
-                {baseUserMenuEntries.map(renderUserMenuEntry)}
+                {BASE_USER_MENU_ENTRIES.map(renderUserMenuEntry)}
 
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -504,12 +491,7 @@ export function AppSidebar({ children }: AppSidebarProps) {
             sidebarLayout === "top" ? "md:flex-row" : "md:flex-col",
           )}
         >
-          <div
-            className={cn(
-              "bg-sidebar flex shrink-0 items-center justify-center overflow-hidden",
-              sidebarLayout === "top" ? "h-16 px-4" : isOpen ? "h-24 px-4 py-4" : "h-20 px-2 py-4",
-            )}
-          >
+          <div className={cn("bg-sidebar flex shrink-0 items-center justify-center", sidebarLayout === "top" ? "h-12 px-3" : "h-24 w-full")}>
             <SonicBrand compact={sidebarLayout === "top" || !isOpen} />
           </div>
 
@@ -623,7 +605,7 @@ export function AppSidebar({ children }: AppSidebarProps) {
                     !isOpen && "flex-col px-2",
                   )}
                 >
-                  {footerNavItems.map(renderDesktopLink)}
+                  {renderDesktopLink(HELP_NAV_ITEM)}
                 </div>
 
                 <div className="hover:bg-sidebar-accent mt-2 rounded-lg px-3 py-2 transition-colors hover:rounded-t-md">

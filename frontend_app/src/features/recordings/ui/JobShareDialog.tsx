@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { toast } from "sonner";
 import {
@@ -14,12 +14,12 @@ import {
   UserMinus,
   Users,
 } from "lucide-react";
+import { useShareRecording, useUnshareRecording } from "../data/commands/sharing";
+import { getRecordingSharingQuery } from "../data/queries";
 import type { SharedUserInfo } from "@/types/api";
-import { announcementKeys } from "@/features/announcements/data/keys";
-import { useUserSearch } from "@/features/users/data/hooks";
-import { getJobSharingInfo, shareJob, unshareJob } from "@/features/recordings/data/api";
-import { recordingsKeys } from "@/features/recordings/data/keys";
+import { useUserSearch } from "@/features/users";
 import { sharingToasts } from "@/lib/toast-utils";
+import { exposeFeature } from "@/lib/telemetry";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -120,7 +120,6 @@ export function JobShareDialog({
   jobId,
   jobTitle = "Recording",
 }: JobShareDialogProps) {
-  const queryClient = useQueryClient();
   const [userSearchOpen, setUserSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [inputValue, setInputValue] = useState("");
@@ -139,8 +138,7 @@ export function JobShareDialog({
     isLoading: isLoadingSharing,
     error: sharingError,
   } = useQuery({
-    queryKey: recordingsKeys.jobSharingInfo(jobId),
-    queryFn: () => getJobSharingInfo(jobId),
+    ...getRecordingSharingQuery(jobId),
     enabled: isOpen && Boolean(jobId),
     staleTime: 30000,
   });
@@ -156,66 +154,20 @@ export function JobShareDialog({
   const allUsers = userSearchData?.pages.flatMap((page) => page.users) || [];
   const sharedWith = sharingInfo?.shared_with ?? [];
   const canManageAccess = Boolean(sharingInfo?.is_owner || sharingInfo?.user_permission === "admin");
+  useEffect(() => {
+    if (isOpen && canManageAccess && sharedWith.length) exposeFeature("sharing_remove", { job_id: jobId });
+  }, [isOpen, canManageAccess, sharedWith.length, jobId]);
   const isBusy = isLoadingSharing;
 
-  const invalidateAccessQueries = useCallback(
-    (includeAnnouncements = false) => {
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.jobSharingInfo(jobId) });
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.single(jobId) });
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.sharedJobs() });
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.base() });
-      if (includeAnnouncements) {
-        queryClient.invalidateQueries({ queryKey: announcementKeys.list() });
-      }
-    },
-    [jobId, queryClient],
-  );
-
-  const shareJobMutation = useMutation({
-    mutationFn: (data: JobShareFormData) => shareJob(jobId, data),
-    onSuccess: (_, variables) => {
-      invalidateAccessQueries(true);
-      sharingToasts.granted(variables.shared_user_email, jobTitle);
+  const shareJobMutation = useShareRecording(jobId, jobTitle, {
+    onSuccess: () => {
       form.reset();
       setSearchQuery("");
       setInputValue("");
     },
-    onError: (error, variables) => {
-      sharingToasts.failed(variables.shared_user_email, error.message, {
-        onRetry: () => shareJobMutation.mutate(form.getValues()),
-      });
-    },
   });
-
-  const updatePermissionMutation = useMutation({
-    mutationFn: (data: { userEmail: string; permissionLevel: PermissionLevel }) =>
-      shareJob(jobId, {
-        shared_user_email: data.userEmail,
-        permission_level: data.permissionLevel,
-      }),
-    onSuccess: (_, variables) => {
-      invalidateAccessQueries(true);
-      toast.success(`Permission updated for ${variables.userEmail}`);
-    },
-    onError: (error, variables) => {
-      sharingToasts.failed(variables.userEmail, error.message, {
-        onRetry: () => updatePermissionMutation.mutate(variables),
-      });
-    },
-  });
-
-  const removeAccessMutation = useMutation({
-    mutationFn: (userEmail: string) => unshareJob(jobId, userEmail),
-    onSuccess: (_, userEmail) => {
-      invalidateAccessQueries();
-      sharingToasts.revoked(userEmail);
-    },
-    onError: (error, userEmail) => {
-      sharingToasts.failed(userEmail, error.message, {
-        onRetry: () => removeAccessMutation.mutate(userEmail),
-      });
-    },
-  });
+  const updatePermissionMutation = useShareRecording(jobId, jobTitle, { permissionUpdate: true });
+  const removeAccessMutation = useUnshareRecording(jobId);
 
   const handleScroll = useCallback(
     (event: React.UIEvent<HTMLDivElement>) => {
@@ -245,8 +197,8 @@ export function JobShareDialog({
   ) => {
     if (share.permission_level === permissionLevel) return;
     updatePermissionMutation.mutate({
-      userEmail: share.user_email,
-      permissionLevel,
+      shared_user_email: share.user_email,
+      permission_level: permissionLevel,
     });
   };
 

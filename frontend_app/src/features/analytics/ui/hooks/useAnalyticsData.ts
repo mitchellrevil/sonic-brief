@@ -4,7 +4,7 @@ import type { SystemAnalytics } from '@/types/api';
 import { getSystemAnalytics } from '@/features/analytics/data/api';
 import { analyticsKeys } from '@/features/analytics/data/keys';
 import { getBusinessUnitsQuery } from '@/shared/data/business-units/queries';
-import { getUsersTotalQuery } from '@/features/users/data/queries';
+import { getUsersTotalQuery } from '@/features/users';
 import { usePermissionGuard, useUserPermissions } from '@/hooks/usePermissions';
 
 // Types
@@ -45,7 +45,7 @@ export function useAnalyticsData() {
 
   // Fetch total count for "All Users" fallback via shared query
   const usersTotalQuery = useQuery(getUsersTotalQuery());
-  const totalUsers = (usersTotalQuery.data as any)?.total ?? null;
+  const totalUsers = usersTotalQuery.data?.total ?? null;
 
   // System analytics - fetch whenever period or business unit changes
   const systemAnalyticsQuery = useQuery<SystemAnalytics>({

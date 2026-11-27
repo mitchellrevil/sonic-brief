@@ -1,118 +1,46 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
+import { useAttachmentUpload } from "../../attachments/useAttachmentUpload";
+import { getFileType, sanitizeFilename } from "../mediaFiles";
+import { useUploadTemplate } from "./useUploadTemplate";
+import type { AudioFfmpegMetadata } from "@/lib/ffmpegConvert";
+import type { useTemplates } from "@/shared/data/templates";
 import type { MediaUploadValues } from "@/shared/schema/audio-upload.schema";
 import type {
   AudioUploadMetadata,
   RecordingSettings,
 } from "@/types/audio-upload";
-import { getMissingRequiredFieldsFromSections } from "@/components/shared/FormValidator";
+import type { FileTypeKey } from "../mediaFiles";
 import {
   isUploadCancelledError,
   uploadFile,
-} from "@/features/recordings/data/api";
-import { recordingsKeys } from "@/features/recordings/data/keys";
+  useRefreshRecordings,
+} from "@/features/recordings";
 import { useIsMobile } from "@/hooks/useMobile";
 import { validateAndGetAudioMetadata } from "@/lib/file-utils";
 import { isOnlineSync } from "@/lib/online-status";
-import { useTemplates } from "@/shared/data/templates";
 import { mediaUploadSchema } from "@/shared/schema/audio-upload.schema";
 
-// File type key
-export type FileTypeKey =
-  | "audio"
-  | "video"
-  | "document"
-  | "transcript"
-  | "image"
-  | "other";
+
+export { getFileType, sanitizeFilename, FILE_TYPES } from "../mediaFiles";
+export type { FileTypeKey } from "../mediaFiles";
+
 type UploadPhase = "idle" | "uploading" | "finalizing";
 
-// File type configurations - exported for use in FileDropzone
-export const FILE_TYPES = {
-  audio: {
-    accept: "audio/*",
-    extensions: [".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"],
-    description: "Audio files for transcription and analysis",
-  },
-  video: {
-    accept: "video/*",
-    extensions: [".mp4", ".avi", ".mov", ".wmv", ".flv", ".webm"],
-    description: "Video files (audio will be extracted for analysis)",
-  },
-  document: {
-    accept: ".pdf,.doc,.docx,.txt,.rtf",
-    extensions: [".pdf", ".doc", ".docx", ".txt", ".rtf"],
-    description: "Documents and text files for analysis",
-  },
-  transcript: {
-    accept: ".txt,.srt,.vtt,.json",
-    extensions: [".txt", ".srt", ".vtt", ".json"],
-    description: "Transcript files ready for analysis",
-  },
-  image: {
-    accept: "image/*",
-    extensions: [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"],
-    description: "Images with text content (OCR analysis)",
-  },
-} as const;
-
-/**
- * Sanitize filenames for safe upload/links
- */
-export function sanitizeFilename(filename: string): string {
-  try {
-    filename = decodeURIComponent(filename);
-  } catch {
-    // If decoding fails, use original filename
-  }
-
-  const lastDot = filename.lastIndexOf(".");
-  let name = lastDot !== -1 ? filename.slice(0, lastDot) : filename;
-  let ext = lastDot !== -1 ? filename.slice(lastDot) : "";
-
-  name = name
-    .replace(/[^a-zA-Z0-9-_]/g, "_")
-    .replace(/_+/g, "_")
-    .replace(/^_+|_+$/g, "")
-    .toLowerCase();
-
-  ext = ext.replace(/[^a-zA-Z0-9.]/g, "").toLowerCase();
-
-  return name ? `${name}${ext}` : `file${ext}`;
-}
-
-/**
- * Get file type from a File object
- */
-export function getFileType(file: File): FileTypeKey {
-  const extension = file.name
-    .toLowerCase()
-    .substring(file.name.lastIndexOf("."));
-
-  for (const [type, config] of Object.entries(FILE_TYPES)) {
-    if ((config.extensions as ReadonlyArray<string>).includes(extension)) {
-      return type as keyof typeof FILE_TYPES;
-    }
-  }
-
-  if (file.type.startsWith("audio/")) return "audio";
-  if (file.type.startsWith("video/")) return "video";
-  if (file.type.startsWith("image/")) return "image";
-  if (file.type.includes("text") || file.type.includes("document"))
-    return "document";
-
-  return "other";
-}
-
 export interface UseMediaUploadResult {
+  validatePreSessionForm: () => boolean;
   // Form instance
   form: ReturnType<typeof useForm<MediaUploadValues>>;
   formValues: MediaUploadValues;
 
   // File state
+  selectedFiles: Array<File>;
+  batchUpload: ReturnType<typeof useAttachmentUpload>;
+  handleFilesSelect: (files: Array<File>, replace?: boolean) => void;
+  removeSelectedFile: (index: number) => void;
   fileType: FileTypeKey | null;
   fileInputRef: React.RefObject<HTMLInputElement | null>;
 
@@ -180,11 +108,13 @@ export interface UseMediaUploadResult {
   toggleCategory: (categoryId: string) => void;
   onSubmit: (values: MediaUploadValues) => Promise<void>;
   resetForm: (options?: { clearSuccess?: boolean }) => void;
+  finishBatchUpload: (jobId: string) => void;
   dismissUploadError: () => void;
   cancelUpload: () => void;
 }
 
 interface UseMediaUploadOptions {
+  teamsEventId?: string;
   initialMediaFile?: File | null;
   onSuccess?: (jobId: string) => void;
 }
@@ -192,13 +122,15 @@ interface UseMediaUploadOptions {
 export function useMediaUpload(
   options?: UseMediaUploadOptions,
 ): UseMediaUploadResult {
-  const { initialMediaFile, onSuccess } = options ?? {};
+  const { initialMediaFile, onSuccess, teamsEventId } = options ?? {};
   const isMobile = useIsMobile();
-  const queryClient = useQueryClient();
+  const refreshRecordings = useRefreshRecordings();
+  const batchUpload = useAttachmentUpload();
+  const [selectedFiles, setSelectedFiles] = useState<Array<File>>([]);
 
   // Refs
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const ffmpegDurationRef = useRef<number | undefined>(undefined);
+  const ffmpegMetadataRef = useRef<AudioFfmpegMetadata>({});
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeUploadIdRef = useRef(0);
   const uploadPhaseRef = useRef<UploadPhase>("idle");
@@ -211,20 +143,41 @@ export function useMediaUpload(
   const currentCategory = formValues.promptCategory;
   const currentSubcategory = formValues.promptSubcategory;
 
+  const {
+    expandedCategories,
+    categorySearch,
+    setCategorySearch,
+    categories,
+    subcategories,
+    getSubcategoriesForCategory,
+    isLoadingCategories,
+    preSessionFormData,
+    preSessionSections,
+    hasFormFields,
+    viewMode,
+    setViewMode,
+    promptPreviewOpen,
+    setPromptPreviewOpen,
+    copiedPrompt,
+    promptPreviewText,
+    showSelector,
+    setShowSelector,
+    validatePreSessionForm,
+    handleCategorySelect,
+    handleSubcategorySelect,
+    handlePreSessionInputChange,
+    handleCopyPrompt,
+    toggleCategory,
+    resetTemplate,
+  } = useUploadTemplate({
+    form,
+    currentCategory,
+    currentSubcategory,
+    isMobile,
+  });
+
   // File type state
   const [fileType, setFileType] = useState<FileTypeKey | null>(null);
-
-  // Category state
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(
-    new Set(),
-  );
-  const [categorySearch, setCategorySearch] = useState("");
-
-  // Pre-session form state
-  const [preSessionFormData, setPreSessionFormData] = useState<
-    Record<string, any>
-  >({});
-  const [viewMode, setViewMode] = useState<"form" | "preview">("preview");
 
   // Transcript state
   const [transcriptText, setTranscriptText] = useState("");
@@ -253,71 +206,27 @@ export function useMediaUpload(
   const [isUploadCancelled, setIsUploadCancelled] = useState(false);
 
   // UI state
-  const [promptPreviewOpen, setPromptPreviewOpen] = useState(true);
-  const [copiedPrompt, setCopiedPrompt] = useState(false);
-  const [showSelector, setShowSelector] = useState(false);
   const [isWindowDrag, setIsWindowDrag] = useState(false);
-
-  // Use category data hook
-  const {
-    folders: categories,
-    templates: subcategories,
-    isLoading: isLoadingCategories,
-    getTemplatesForFolder: getSubcategoriesForCategory,
-  } = useTemplates("runtime");
-
-  // Pre-session sections derived from current subcategory
-  const currentSubcategoryData = useMemo(
-    () =>
-      subcategories.find(
-        (subcategory) => subcategory.id === currentSubcategory,
-      ),
-    [subcategories, currentSubcategory],
-  );
-
-  const preSessionSections = useMemo(
-    () => currentSubcategoryData?.pre_session_talking_points ?? [],
-    [currentSubcategoryData],
-  );
-
-  const hasFormFields = useMemo(
-    () => preSessionSections.some((section: any) => section.fields.length > 0),
-    [preSessionSections],
-  );
-
-  // Prompt preview text
-  const promptPreviewText = useMemo(() => {
-    if (!currentSubcategory) return "";
-    const sub = subcategories.find((s) => s.id === currentSubcategory);
-    if (!sub?.prompts)
-      return "No template content found for this meeting type.";
-    return Object.entries(sub.prompts)
-      .map(([k, v]) => `${k}:\n${v}`)
-      .join("\n\n---\n\n");
-  }, [currentSubcategory, subcategories]);
 
   // Set initial media file if provided
   useEffect(() => {
     if (initialMediaFile) {
       form.setValue("mediaFile", initialMediaFile);
       setFileType(getFileType(initialMediaFile));
+      setSelectedFiles([initialMediaFile]);
     }
   }, [initialMediaFile, form]);
 
-  // Update view mode based on form fields
-  useEffect(() => {
-    if (hasFormFields) {
-      setViewMode("form");
-    } else {
-      setViewMode("preview");
-    }
-    setPreSessionFormData({});
-  }, [hasFormFields, currentSubcategory]);
+  const reportSuccessfulUpload = useCallback((jobId: string) => {
+    setUploadSuccessJobId(jobId);
+    toast.success(`File processed successfully! Job ID: ${jobId}`);
+    onSuccess?.(jobId);
+  }, [onSuccess]);
 
   // Upload mutation
   const { mutateAsync: uploadMediaMutation, isPending: isUploading } =
     useMutation({
-      mutationKey: ["community-brief/upload-media"],
+      mutationKey: ["sonic-brief/upload-media"],
       networkMode: "always",
       mutationFn: async (
         values: MediaUploadValues & {
@@ -354,7 +263,7 @@ export function useMediaUpload(
         }
         setUploadProgress(null);
         setUploadError(null);
-        queryClient.invalidateQueries({ queryKey: recordingsKeys.base() });
+        refreshRecordings();
 
         if (data.queued) {
           setUploadSuccessJobId(null);
@@ -362,10 +271,7 @@ export function useMediaUpload(
             description: "Will upload automatically when you're back online",
           });
         } else {
-          const jobId = data.job_id ?? "Unknown";
-          setUploadSuccessJobId(jobId);
-          toast.success(`File processed successfully! Job ID: ${jobId}`);
-          onSuccess?.(jobId);
+          reportSuccessfulUpload(data.job_id ?? "Unknown");
         }
       },
       onError: (error, values) => {
@@ -412,18 +318,6 @@ export function useMediaUpload(
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [isUploading, isConverting, isSubmitting]);
 
-  // Validate pre-session form
-  const validatePreSessionForm = useCallback(() => {
-    if (!hasFormFields) return true;
-    const missing = getMissingRequiredFieldsFromSections(preSessionSections, preSessionFormData);
-
-    if (missing.length > 0) {
-      toast.error(`Please fill in required fields: ${missing.join(", ")}`);
-      return false;
-    }
-    return true;
-  }, [hasFormFields, preSessionSections, preSessionFormData]);
-
   // Convert file to WAV
   const convertToWav = useCallback(async (file: File): Promise<File> => {
     const { convertToWavWithFFmpeg } = await import("@/lib/ffmpegConvert");
@@ -432,7 +326,7 @@ export function useMediaUpload(
       setConversionProgress,
       setConversionStep,
       onMetadata: (meta) => {
-        ffmpegDurationRef.current = meta.durationSeconds;
+        ffmpegMetadataRef.current = meta;
       },
     });
   }, []);
@@ -440,6 +334,8 @@ export function useMediaUpload(
   // Handle file selection
   const handleFileSelect = useCallback(
     (file: File) => {
+      if (batchUpload.busy || batchUpload.jobId) return;
+      setSelectedFiles([file]);
       setUploadSuccessJobId(null);
       setUploadError(null);
       setIsUploadCancelled(false);
@@ -450,18 +346,47 @@ export function useMediaUpload(
       setShowTranscriptInput(false);
       form.clearErrors("mediaFile");
     },
-    [form],
+    [form, batchUpload.busy, batchUpload.jobId],
+  );
+
+  const handleFilesSelect = useCallback(
+    (files: Array<File>, replace = false) => {
+      if (!files.length || batchUpload.busy || batchUpload.jobId) return;
+      const next = teamsEventId ? [files[0]] : [...(replace ? [] : selectedFiles), ...files];
+      if (next.length > 10) {
+        form.setError("mediaFile", { type: "manual", message: "Choose no more than 10 files." });
+        return;
+      }
+      handleFileSelect(next[0]);
+      setSelectedFiles(next);
+    },
+    [handleFileSelect, selectedFiles, teamsEventId, form, batchUpload.busy, batchUpload.jobId],
+  );
+
+  const removeSelectedFile = useCallback(
+    (index: number) => {
+      if (batchUpload.busy || batchUpload.jobId) return;
+      const remaining = selectedFiles.filter(
+        (_, position) => position !== index,
+      );
+      setSelectedFiles(remaining);
+      form.clearErrors("mediaFile");
+      form.setValue("mediaFile", remaining[0]);
+      setFileType(remaining[0] ? getFileType(remaining[0]) : null);
+    },
+    [selectedFiles, form, batchUpload.busy, batchUpload.jobId],
   );
 
   // Handle drag drop
   const handleDrop = useCallback(
     (e: React.DragEvent) => {
       e.preventDefault();
+      e.stopPropagation();
       setIsWindowDrag(false);
       const files = Array.from(e.dataTransfer.files);
-      if (files.length > 0) handleFileSelect(files[0]);
+      if (files.length > 0) handleFilesSelect(files);
     },
-    [handleFileSelect],
+    [handleFilesSelect],
   );
 
   // Handle transcript upload
@@ -482,6 +407,7 @@ export function useMediaUpload(
       },
     ) as File;
 
+    setSelectedFiles([transcriptFile]);
     form.setValue("mediaFile", transcriptFile);
     setUploadSuccessJobId(null);
     form.trigger("mediaFile");
@@ -494,92 +420,10 @@ export function useMediaUpload(
     toast.success("Transcript uploaded successfully!");
   }, [transcriptText, form]);
 
-  // Toggle category expansion
-  const toggleCategory = useCallback((categoryId: string) => {
-    setExpandedCategories((prev) => {
-      const newSet = new Set(prev);
-      if (newSet.has(categoryId)) {
-        newSet.delete(categoryId);
-      } else {
-        newSet.add(categoryId);
-      }
-      return newSet;
-    });
-  }, []);
-
-  // Handle category selection
-  const handleCategorySelect = useCallback(
-    (id: string) => {
-      form.setValue("promptCategory", id);
-      form.setValue("promptSubcategory", "");
-      form.clearErrors("promptCategory");
-      form.clearErrors("promptSubcategory");
-      form.trigger(["promptCategory", "promptSubcategory"]);
-
-      if (!expandedCategories.has(id)) {
-        toggleCategory(id);
-      }
-    },
-    [form, expandedCategories, toggleCategory],
-  );
-
-  // Handle subcategory selection
-  const handleSubcategorySelect = useCallback(
-    (id: string) => {
-      const subcategory = subcategories.find((s) => s.id === id);
-      if (!subcategory) return;
-
-      const parentCategoryId = subcategory.folder_id;
-      if (!currentCategory || currentCategory !== parentCategoryId) {
-        form.setValue("promptCategory", parentCategoryId);
-        form.clearErrors("promptCategory");
-        if (!expandedCategories.has(parentCategoryId)) {
-          toggleCategory(parentCategoryId);
-        }
-      }
-
-      form.setValue("promptSubcategory", id);
-      form.clearErrors("promptSubcategory");
-      form.trigger(["promptCategory", "promptSubcategory"]);
-
-      if (isMobile) {
-        setShowSelector(false);
-      }
-    },
-    [
-      subcategories,
-      currentCategory,
-      form,
-      expandedCategories,
-      toggleCategory,
-      isMobile,
-    ],
-  );
-
-  // Handle pre-session input change
-  const handlePreSessionInputChange = useCallback(
-    (fieldName: string, value: unknown) => {
-      setPreSessionFormData((prev) => ({
-        ...prev,
-        [fieldName]: value,
-      }));
-    },
-    [],
-  );
-
-  // Handle copy prompt
-  const handleCopyPrompt = useCallback(() => {
-    if (!promptPreviewText) return;
-    navigator.clipboard.writeText(promptPreviewText).then(() => {
-      setCopiedPrompt(true);
-      setTimeout(() => setCopiedPrompt(false), 1500);
-    });
-  }, [promptPreviewText]);
-
   // Reset form
   const resetForm = useCallback(
     (resetOptions?: { clearSuccess?: boolean }) => {
-      if (uploadPhaseRef.current === "finalizing") {
+      if (uploadPhaseRef.current === "finalizing" || batchUpload.busy) {
         return;
       }
 
@@ -589,16 +433,17 @@ export function useMediaUpload(
       uploadPhaseRef.current = "idle";
       const shouldClearSuccess = resetOptions?.clearSuccess ?? true;
 
+      batchUpload.reset();
+      setSelectedFiles([]);
       form.reset({
         mediaFile: undefined,
         promptCategory: "",
         promptSubcategory: "",
       });
-      setPreSessionFormData({});
+      resetTemplate();
       setFileType(null);
       setTranscriptText("");
       setShowTranscriptInput(false);
-      setExpandedCategories(new Set());
       setUploadProgress(null);
       setUploadError(null);
       setIsUploadCancelled(false);
@@ -612,8 +457,13 @@ export function useMediaUpload(
       }
       form.clearErrors();
     },
-    [form],
+    [form, batchUpload.reset, batchUpload.busy, resetTemplate],
   );
+
+  const finishBatchUpload = useCallback((jobId: string) => {
+    resetForm({ clearSuccess: false });
+    reportSuccessfulUpload(jobId);
+  }, [resetForm, reportSuccessfulUpload]);
 
   const dismissUploadError = useCallback(() => {
     setUploadError(null);
@@ -679,11 +529,30 @@ export function useMediaUpload(
         return;
       }
 
+      if (selectedFiles.length > 1 && !teamsEventId) {
+        if (selectedFiles.length > 10) {
+          form.setError("mediaFile", {
+            type: "manual",
+            message: "Choose no more than 10 files.",
+          });
+          setIsSubmitting(false);
+          return;
+        }
+        const jobId = await batchUpload.upload(selectedFiles, {
+          prompt_category_id: values.promptCategory,
+          prompt_subcategory_id: values.promptSubcategory,
+          pre_session_form_data: preSessionFormData,
+        });
+        setIsSubmitting(false);
+        if (jobId) finishBatchUpload(jobId);
+        return;
+      }
+
       let processedFile = values.mediaFile;
       const originalFile = processedFile;
       const selectedFileType = getFileType(originalFile);
       let uploadMetadata: AudioUploadMetadata | undefined;
-      ffmpegDurationRef.current = undefined;
+      ffmpegMetadataRef.current = {};
 
       if (processedFile) {
         const originalName = processedFile.name;
@@ -703,8 +572,6 @@ export function useMediaUpload(
         (selectedFileType === "audio" || selectedFileType === "video") &&
         isCurrentlyOnline
       ) {
-        const originalFileName = processedFile.name;
-
         try {
           setIsConverting(true);
           setConversionProgress(0);
@@ -712,10 +579,7 @@ export function useMediaUpload(
 
           processedFile = await convertToWav(processedFile);
 
-          if (
-            processedFile.name !== originalFileName ||
-            processedFile.type === "audio/wav"
-          ) {
+          if (ffmpegMetadataRef.current.convertedToWav === true) {
             toast.success("Media converted to WAV format successfully!");
           }
         } catch {
@@ -736,9 +600,13 @@ export function useMediaUpload(
         }
       }
 
-      if (processedFile && (selectedFileType === "audio" || selectedFileType === "video")) {
-        const wasConverted = processedFile !== originalFile;
-        const convertedDurationSeconds = ffmpegDurationRef.current;
+      if (
+        processedFile &&
+        (selectedFileType === "audio" || selectedFileType === "video")
+      ) {
+        const wasConverted = ffmpegMetadataRef.current.convertedToWav === true;
+        const convertedDurationSeconds =
+          ffmpegMetadataRef.current.durationSeconds;
         const meta = await validateAndGetAudioMetadata(processedFile);
         const detectedDurationSeconds =
           meta.isValid && typeof meta.duration === "number"
@@ -784,7 +652,7 @@ export function useMediaUpload(
         await uploadMediaMutation({
           ...values,
           mediaFile: processedFile,
-          uploadMetadata,
+          uploadMetadata: { ...uploadMetadata, teams_event_id: teamsEventId },
           signal: controller.signal,
           uploadId,
         });
@@ -814,6 +682,11 @@ export function useMediaUpload(
     [
       form,
       uploadMediaMutation,
+      selectedFiles,
+      batchUpload.upload,
+      finishBatchUpload,
+      preSessionFormData,
+      teamsEventId,
       validatePreSessionForm,
       convertToWav,
       resetForm,
@@ -821,6 +694,11 @@ export function useMediaUpload(
   );
 
   return {
+    selectedFiles,
+    batchUpload,
+    handleFilesSelect,
+    removeSelectedFile,
+    validatePreSessionForm,
     // Form
     form,
     formValues,
@@ -891,6 +769,7 @@ export function useMediaUpload(
     toggleCategory,
     onSubmit,
     resetForm,
+    finishBatchUpload,
     dismissUploadError,
     cancelUpload,
   };

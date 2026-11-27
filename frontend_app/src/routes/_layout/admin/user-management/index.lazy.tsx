@@ -1,5 +1,5 @@
 import { createLazyFileRoute } from '@tanstack/react-router';
-import { UserManagementDashboard } from '@/features/users/ui/UserManagementDashboard';
+import { UserManagementDashboard } from '@/workflows/user-management/ui/UserManagementDashboard';
 import { PermissionGuard } from '@/components/auth/PermissionGuard';
 import { PermissionLevel } from '@/types/permissions';
 import { MotionDiv } from '@/components/ui/motion';

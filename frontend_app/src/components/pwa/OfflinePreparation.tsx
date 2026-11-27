@@ -6,11 +6,9 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
-import { useAuthSession } from "@/features/auth/hooks/useAuthSession";
-import {
-  prepareOfflineTemplates,
-  readOfflineTemplates,
-} from "@/lib/offline-templates";
+import { useAuthSession } from "@/shared/session/hooks/useAuthSession";
+import { readOfflineTemplates } from "@/lib/offline-template-store";
+import { prepareOfflineTemplates } from "@/lib/offline-templates";
 import { waitForOfflineStartup } from "@/lib/pwa-readiness";
 
 export function OfflinePreparation() {

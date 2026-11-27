@@ -41,10 +41,10 @@ test("does not expose saved templates to another account", async ({
   await context.setOffline(true);
   await page.evaluate(() => {
     const cached = JSON.parse(
-      localStorage.getItem("community-offline-session-v1")!,
+      localStorage.getItem("sonic-offline-session-v1")!,
     );
     cached.user.user_id = "different-user";
-    localStorage.setItem("community-offline-session-v1", JSON.stringify(cached));
+    localStorage.setItem("sonic-offline-session-v1", JSON.stringify(cached));
   });
   await page.reload();
   const failedStatus = page.getByRole("button", {

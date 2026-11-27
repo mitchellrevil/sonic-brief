@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   ClipboardList,
   Filter,
@@ -9,10 +9,10 @@ import {
   User,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import type { RecordingListItem as Job } from "@/features/recordings";
 import { SmartBreadcrumb } from "@/components/ui/smart-breadcrumb";
 import { PageHeading } from "@/components/ui/page-heading";
 import { useBreadcrumbs } from "@/hooks/useBreadcrumbs";
-import { useToast } from "@/components/ui/use-toast";
 import { MotionList, MotionListItem } from "@/components/ui/motion-list";
 import {
   Card,
@@ -28,34 +28,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { adminReprocessJob, fetchAllJobsApi } from "@/features/recordings/data/api";
-import { recordingsKeys } from "@/features/recordings/data/keys";
-import { UserSelect } from "@/features/users/ui/UserSelect";
+import { getAdminRecordingsQuery, useAdminReprocessRecording } from "@/features/recordings";
+import { UserSelect } from "@/features/users/selection";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { RecordingCardSkeletonGrid } from "@/components/ui/recording-card-skeleton";
 import { EnhancedPagination } from "@/components/ui/pagination";
-import { AudioRecordingCard } from "@/features/recordings/ui/AudioRecordingCard";
-
-type Job = {
-  id: string;
-  user_id: string;
-  displayname?: string;
-  display_name?: string;
-  file_name?: string;
-  filename?: string;
-  file_path?: string;
-  status?: string;
-  created_at?: string;
-  updated_at?: string;
-  user_email?: string;
-  deleted?: boolean;
-};
-
-type JobsResponse = {
-  status: string;
-  jobs: Array<Job>;
-  total_count?: number;
-};
+import { AudioRecordingCard } from "@/features/recordings/views";
 
 export function AdminAllJobsPage() {
   const breadcrumbs = useBreadcrumbs();
@@ -66,25 +44,12 @@ export function AdminAllJobsPage() {
   const [itemsPerPage] = useState(20);
   const [viewMode, setViewMode] = useState<"card" | "list">("card");
   
-  // Fetch all jobs (now supports user_id filtering from backend)
-  const fetchAllJobs = async () => {
-    const offset = (currentPage - 1) * itemsPerPage;
-    // Pass user_id to backend if not "all"
-    const userId = userFilter !== "all" ? userFilter : undefined;
-    return await fetchAllJobsApi(itemsPerPage, offset, userId, search);
-  };
-
   const {
     data: jobsData,
     isLoading,
     error,
     refetch,
-  } = useQuery<JobsResponse>({
-    queryKey: recordingsKeys.adminAllJobs(currentPage, itemsPerPage, userFilter, search),
-    queryFn: fetchAllJobs,
-    placeholderData: (previousData) => previousData,
-    staleTime: 30000, // Cache for 30 seconds
-  });
+  } = useQuery(getAdminRecordingsQuery(currentPage, itemsPerPage, userFilter, search));
 
   // Build a map of user IDs to user information for displaying user details
   // Note: We no longer pre-fetch all users since UserSelect handles that
@@ -283,8 +248,6 @@ export function AdminAllJobsPage() {
                     job={job}
                     viewMode={viewMode}
                     userMap={userMap}
-                    allJobs={filteredJobs}
-                    onRetrySuccess={refetch}
                   />
                 </MotionListItem>
               ))}
@@ -316,18 +279,13 @@ interface JobCardProps {
   job: Job;
   viewMode: "card" | "list";
   userMap: Record<string, { email: string; name?: string }>;
-  allJobs: Array<Job>;
-  onRetrySuccess?: () => void;
 }
 
 function JobCard({ 
   job, 
   viewMode,
   userMap,
-  allJobs,
-  onRetrySuccess
 }: JobCardProps) {
-  const { toast } = useToast();
   
   // Determine if job can be retried (not processing)
   const normalizedStatus = job.status?.toLowerCase();
@@ -336,36 +294,13 @@ function JobCard({
       !["transcribing", "analysing"].includes(normalizedStatus),
   );
   
-  // Create retry mutation
-  const reprocessMutation = useMutation({
-    mutationFn: (jobId: string) => adminReprocessJob(jobId),
-    onSuccess: () => {
-      toast({
-        title: "Success",
-        description: "Retry scheduled successfully",
-        variant: "default",
-      });
-      onRetrySuccess?.();
-    },
-    onError: (error: any) => {
-      const message = error?.response?.data?.message || error?.message || "Failed to retry processing";
-      toast({
-        title: "Error",
-        description: message,
-        variant: "destructive",
-      });
-    },
-  });
+  const reprocessMutation = useAdminReprocessRecording();
 
   // Get user display info from the map
   const ownerInfo = job.user_id ? userMap[job.user_id] : null;
   const ownerDisplay = ownerInfo
     ? ownerInfo.name || ownerInfo.email
     : job.user_email || "Unknown user";
-  const handleViewDetails = () => {
-    localStorage.setItem("cachedJobs", JSON.stringify(allJobs));
-    localStorage.setItem("current_recording_id", job.id);
-  };
 
   return (
     <AudioRecordingCard
@@ -374,7 +309,6 @@ function JobCard({
       isEditable={false}
       ownerLabel={ownerDisplay}
       detailsFrom="all-files"
-      onViewDetails={handleViewDetails}
       onRetryProcessing={() => reprocessMutation.mutate(job.id)}
       retryAvailable={canRetry}
       retryPending={reprocessMutation.isPending}

@@ -1,5 +1,19 @@
+import { memo, useEffect, useRef, useState } from "react";
+import {
+  Copy,
+  Download,
+  FileText,
+  Loader2,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  Save,
+} from "lucide-react";
+import { ViewerPager } from "./ViewerPager";
+import { AnalysisTab } from "./AnalysisTab";
+import { TranscriptionTab } from "./TranscriptionTab";
 import type { TranscriptionSegment } from "@/lib/transcription-parser";
-import { memo, useEffect, useState } from "react";
+import { captureException, exposeFeature, featureEvent } from "@/lib/telemetry";
 import {
   getAttemptFileName,
   getDisplayFilename,
@@ -12,22 +26,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { updateAnalysisDocument } from "@/features/recordings/data/api";
 import { useAnalysisAttemptNavigation } from "@/hooks/useAnalysisAttemptNavigation";
 import { AnimatePresence, fadeIn } from "@/lib/motion";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  FileText,
-  Loader2,
-  Pencil,
-  RefreshCw,
-  RotateCcw,
-  Save,
-} from "lucide-react";
 
-import { AnalysisTab } from "./AnalysisTab";
-import { TranscriptionTab } from "./TranscriptionTab";
 
 interface ContentTabsProps {
+  multipleSources?: boolean;
+  sources?: Array<{ id: string; source_id: string; file_name: string; status: string }>;
+  selectedSourceId?: string;
+  onSelectSource?: (id: string) => void;
+  onDownloadSource?: () => void;
   transcriptionText: string | undefined;
   analysisText: string | undefined;
   analysisUpdateKey?: number;
@@ -61,6 +67,11 @@ interface ContentTabsProps {
  */
 export const ContentTabs = memo(function ContentTabsView({
   transcriptionText,
+  multipleSources = false,
+  sources = [],
+  selectedSourceId,
+  onSelectSource,
+  onDownloadSource,
   analysisText,
   analysisUpdateKey,
   analysisFilePath,
@@ -86,6 +97,7 @@ export const ContentTabs = memo(function ContentTabsView({
     Boolean(createdAt) &&
     new Date(createdAt).getTime() > Date.now() - 10 * 24 * 60 * 60 * 1000;
   const [activeTab, setActiveTab] = useState("transcription");
+  const openedView = useRef<string | undefined>(undefined);
   const [isAnalysisEditing, setIsAnalysisEditing] = useState(false);
   const [isAnalysisSaving, setIsAnalysisSaving] = useState(false);
   const [analysisSaveRequestKey, setAnalysisSaveRequestKey] = useState(0);
@@ -98,6 +110,9 @@ export const ContentTabs = memo(function ContentTabsView({
     shouldUseProvidedText,
     totalAttempts,
   } = useAnalysisAttemptNavigation({ analysisAttempts, analysisFilePath });
+  const sourceIndex =
+    sources.findIndex((file) => file.id === selectedSourceId) + 1;
+  const source = sourceIndex > 0 ? sources[sourceIndex - 1] : undefined;
   const hasAnalysis = Boolean(
     (analysisText && analysisText.trim() !== "") ||
     analysisFilePath ||
@@ -106,6 +121,39 @@ export const ContentTabs = memo(function ContentTabsView({
   const showAnalysisControls = activeTab === "analysis" && hasAnalysis;
   const canEditActiveMarkdown =
     canEdit && showAnalysisControls && getFileType(activeAnalysisFilePath) === "md";
+  const visibleText = activeTab === "analysis" ? (shouldUseProvidedText ? analysisText : undefined) : transcriptionText;
+
+  useEffect(() => {
+    const view = `${jobId}:${activeTab}`;
+    const canOpen = activeTab === "analysis" ? hasAnalysis : Boolean(transcriptionText);
+    if (!canOpen || openedView.current === view) return;
+    openedView.current = view;
+    if (activeTab === "analysis" && hasAnalysis) {
+      exposeFeature("analysis_open", { job_id: jobId });
+      if (visibleText) exposeFeature("analysis_copy", { job_id: jobId });
+      exposeFeature("analysis_download", { job_id: jobId });
+      featureEvent("analysis_open", "succeeded", { job_id: jobId });
+    }
+    if (activeTab === "transcription" && transcriptionText) {
+      exposeFeature("transcript_open", { job_id: jobId });
+      exposeFeature("transcript_copy", { job_id: jobId });
+      exposeFeature("transcript_download", { job_id: jobId });
+      if (canEdit) exposeFeature("speaker_edit", { job_id: jobId });
+      featureEvent("transcript_open", "succeeded", { job_id: jobId });
+    }
+    if (canEditActiveMarkdown) exposeFeature("analysis_edit", { job_id: jobId });
+  }, [activeTab, jobId, hasAnalysis, Boolean(transcriptionText), canEdit, canEditActiveMarkdown]);
+
+  const copyVisibleContent = async () => {
+    const text = visibleText;
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      featureEvent(activeTab === "analysis" ? "analysis_copy" : "transcript_copy", "succeeded", { job_id: jobId });
+    } catch (error) {
+      captureException(error, { job_id: jobId });
+    }
+  };
 
   const downloadActiveAnalysis = () => {
     if (!activeAnalysisFilePath) return;
@@ -159,6 +207,12 @@ export const ContentTabs = memo(function ContentTabsView({
               </TabsTrigger>
             </TabsList>
             <div className="flex w-full items-center justify-end gap-1 overflow-x-auto sm:ml-2 sm:w-auto sm:gap-2">
+              {activeTab === "transcription" && multipleSources && sources.length > 0 && onSelectSource && (
+                <ViewerPager item="source file" index={sourceIndex} count={sources.length + 1}
+                  label={source ? `[${source.source_id}] ${source.file_name}` : "All sources"}
+                  onChange={(index) => onSelectSource(sources[index - 1]?.id ?? "")} />
+              )}
+              {visibleText && <Button size="sm" variant="outline" onClick={() => void copyVisibleContent()} aria-label="Copy visible content"><Copy className="h-4 w-4" /></Button>}
               {showAnalysisControls ? (
                 <>
                   {onReprocess && (
@@ -189,6 +243,7 @@ export const ContentTabs = memo(function ContentTabsView({
                           setAnalysisSaveRequestKey((key) => key + 1);
                           return;
                         }
+                        featureEvent("analysis_edit", "attempted", { job_id: jobId });
                         setIsAnalysisEditing(true);
                       }}
                       disabled={isAnalysisSaving}
@@ -212,37 +267,8 @@ export const ContentTabs = memo(function ContentTabsView({
                     </Button>
                   )}
                   {normalizedAttempts.length > 1 && (
-                    <div className="bg-background/50 flex h-8 flex-shrink-0 items-center rounded-md border">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          setAttemptIndex((i) => Math.max(0, i - 1))
-                        }
-                        disabled={attemptIndex <= 0}
-                        aria-label="Previous analysis attempt"
-                        className="h-8 w-8 px-0 hover:bg-transparent"
-                      >
-                        <ChevronLeft className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                      </Button>
-                      <span className="text-muted-foreground px-1.5 text-xs sm:px-2">
-                        {activeAttemptNumber}/{totalAttempts}
-                      </span>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          setAttemptIndex((i) =>
-                            Math.min(normalizedAttempts.length - 1, i + 1),
-                          )
-                        }
-                        disabled={attemptIndex >= normalizedAttempts.length - 1}
-                        aria-label="Next analysis attempt"
-                        className="h-8 w-8 px-0 hover:bg-transparent"
-                      >
-                        <ChevronRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                      </Button>
-                    </div>
+                    <ViewerPager item="analysis attempt" index={attemptIndex} count={normalizedAttempts.length}
+                      label={`${activeAttemptNumber}/${totalAttempts}`} onChange={setAttemptIndex} />
                   )}
                   {activeAnalysisFilePath && (
                     <Button
@@ -291,23 +317,28 @@ export const ContentTabs = memo(function ContentTabsView({
                   animate="visible"
                   exit="exit"
                 >
-                  <TranscriptionTab
+                  {source && source.status !== "processed" ? (
+                    <p role="status" className="text-muted-foreground py-4 text-sm">
+                      {source.status.endsWith("failed") ? "Transcript unavailable for this file." : "Waiting for this file’s transcript."}
+                    </p>
+                  ) : <TranscriptionTab
                     jobId={jobId}
                     transcriptionText={transcriptionText}
                     isProcessing={isTranscriptionProcessing}
                     shouldShowError={shouldShowTranscriptionError}
                     error={transcriptionError}
                     isRecent={isRecent}
-                    transcriptionFilePath={transcriptionFilePath}
+                    transcriptionFilePath={selectedSourceId ? undefined : transcriptionFilePath}
+                    onDownloadSource={selectedSourceId ? onDownloadSource : undefined}
                     onRefetch={onRefetchTranscription}
-                    canEdit={canEdit}
+                    canEdit={canEdit && !multipleSources}
                     onReprocess={onReprocess}
-                    onSegmentClick={onSegmentClick}
+                    onSegmentClick={multipleSources ? undefined : onSegmentClick}
                     onDownload={onDownload}
                     compact={compact}
                     isMobile={isMobile}
                     isTinyScreen={isTinyScreen}
-                  />
+                  />}
                 </MotionDiv>
               </TabsContent>
             )}
@@ -325,6 +356,10 @@ export const ContentTabs = memo(function ContentTabsView({
                   exit="exit"
                 >
                   <AnalysisTab
+                    sourceNavigation={onSelectSource && sources.length ? {files: sources, open: (id) => {
+                      onSelectSource(id);
+                      setActiveTab("transcription");
+                    }} : undefined}
                     analysisText={analysisText}
                     analysisUpdateKey={analysisUpdateKey}
                     analysisFilePath={analysisFilePath}

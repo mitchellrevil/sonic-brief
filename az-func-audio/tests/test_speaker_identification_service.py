@@ -8,8 +8,8 @@ pkg_root = os.path.abspath(os.path.join(os.path.dirname(__file__), os.pardir))
 if pkg_root not in sys.path:
     sys.path.insert(0, pkg_root)
 
-from services.blob_processing_service import BlobProcessingService
-from services.speaker_identification_service import SpeakerIdentificationService
+from transcripts.speakers import enrich_transcript
+from transcripts.speakers import SpeakerIdentification
 
 
 TRANSCRIPT = (
@@ -36,7 +36,7 @@ def test_identify_rewrites_high_confidence_name(caplog):
         '{"speakers":[{"speaker_id":"1","name":"Jane Smith","role":"Chair","confidence":0.93,"evidence":"introduced herself"}]}'
     )
 
-    updated, metadata = SpeakerIdentificationService(
+    updated, metadata = SpeakerIdentification(
         analysis_service=analysis_service,
     ).identify(TRANSCRIPT, session_data={"chair": "Jane Smith"})
 
@@ -65,7 +65,7 @@ def test_identify_falls_back_to_role_when_name_is_uncertain():
         '{"speakers":[{"speaker_id":"2","name":"Sam Lee","role":"Social worker","confidence":0.42,"evidence":"allocated social worker"}]}'
     )
 
-    updated, _metadata = SpeakerIdentificationService(
+    updated, _metadata = SpeakerIdentification(
         analysis_service=analysis_service,
     ).identify(TRANSCRIPT, session_data={"attendees": ["Sam Lee"]})
 
@@ -77,7 +77,7 @@ def test_identify_falls_back_to_role_when_name_is_uncertain():
 def test_identify_uses_participant_fallback_when_model_output_is_malformed():
     analysis_service = _analysis_service_with_response("not json")
 
-    updated, metadata = SpeakerIdentificationService(
+    updated, metadata = SpeakerIdentification(
         analysis_service=analysis_service,
     ).identify(TRANSCRIPT)
 
@@ -86,25 +86,44 @@ def test_identify_uses_participant_fallback_when_model_output_is_malformed():
     assert metadata["applied"] is True
 
 
-def test_blob_processing_does_not_call_speaker_model_when_prompt_flag_is_missing():
+def test_speaker_model_is_skipped_when_the_template_disables_identification():
+    model = Mock()
+    result = enrich_transcript(TRANSCRIPT, prompt_metadata={}, session_data={},
+                               analysis_service=model, model="test", job_id="job", correlation_id="run")
+    assert result.text == TRANSCRIPT
+    assert result.speaker_identification is None
+    model._get_provider.assert_not_called()
+
+
+def test_existing_names_are_preserved_without_calling_the_model():
+    transcript = TRANSCRIPT.replace("Speaker 1 @", "Speaker 1: Jane Smith @").replace("Speaker 2 @", "Speaker 2: Sam Lee @")
     analysis_service = Mock()
-    service = BlobProcessingService(
-        storage_service_factory=Mock(),
-        transcription_service_factory=Mock(),
-        analysis_service_factory=Mock(),
-    )
+    updated, metadata = SpeakerIdentification(analysis_service=analysis_service).identify(transcript)
+    assert updated == transcript
+    assert metadata == {"applied": False, "reason": "labels_already_provided"}
+    analysis_service._get_provider.assert_not_called()
 
-    updated = service.apply_speaker_identification(
-        formatted_text=TRANSCRIPT,
-        file_doc={"id": "job-1", "transcription_file_path": "https://storage/transcript.txt"},
-        prompt_metadata={},
-        config=Mock(),
-        cosmos_service=Mock(),
-        storage_service=Mock(),
-        analysis_service=analysis_service,
-        job_id="job-1",
-        correlation_id="corr-1",
-    )
 
-    assert updated == TRANSCRIPT
+def test_only_unlabeled_speakers_are_enriched_even_when_the_model_returns_other_names():
+    transcript = TRANSCRIPT.replace("Speaker 1 @", "Speaker 1: Jane Smith @")
+    analysis_service = _analysis_service_with_response('{"speakers":[{"speaker_id":"1","name":"Wrong name","confidence":1},{"speaker_id":"2","name":"Sam Lee","confidence":1}]}')
+    updated, _ = SpeakerIdentification(analysis_service=analysis_service).identify(transcript)
+    assert "Speaker 1: Jane Smith @" in updated
+    assert "Speaker 2: Sam Lee @" in updated
+    payload = json.loads(analysis_service._get_provider.return_value.client.responses.create.call_args.kwargs["input"][1]["content"])
+    assert payload["speaker_ids"] == ["2"]
+
+
+def test_unattributed_captions_persist_an_explanation_without_inventing_speakers():
+    analysis_service = Mock()
+    from test_file_text_preparation import fixture
+
+    job, processor, command = fixture("vtt")
+    processor.get_analysis_model = lambda: analysis_service
+    processor.config.speaker_identification_model = "test"
+    job["prompt_subcategory_id"] = "captions"
+    processor.cosmos.get_prompt_metadata.return_value = {"speaker_identification_enabled": True}
+    processor.document_text_extractor.process_file.return_value = "Hello everyone.\nWelcome to the review."
+    assert processor.prepare_file_text(command) == "processed"
+    assert job["documents"][0]["speaker_identification"] == {"applied": False, "reason": "no_speaker_headers"}
     analysis_service._get_provider.assert_not_called()

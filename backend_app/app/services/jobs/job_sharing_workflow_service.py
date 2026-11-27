@@ -52,6 +52,8 @@ class JobSharingWorkflowService:
                 permission_level=share_request.permission_level,
             )
 
+        from ...core.telemetry import emit_feature
+        emit_feature("sharing_create", "succeeded", user_id=user_id, job_id=job_id, milestone="saved")
         return JobShareResponse(
             status="success",
             message=f"Job shared successfully with {share_request.shared_user_email}",
@@ -86,10 +88,9 @@ class JobSharingWorkflowService:
                 raise ResourceNotFoundError("Job share", shared_user_email, details)
             raise ApplicationError(message, ErrorCode.INVALID_INPUT, status_code=400, details=details)
 
-        return {
-            "status": "success",
-            "message": f"Sharing removed for {shared_user_email}",
-        }
+        from ...core.telemetry import emit_feature
+        emit_feature("sharing_remove", "succeeded", user_id=user_id, job_id=job_id, milestone="saved")
+        return {"status": "success", "message": f"Sharing removed for {shared_user_email}"}
 
     async def get_job_sharing_info(
         self,

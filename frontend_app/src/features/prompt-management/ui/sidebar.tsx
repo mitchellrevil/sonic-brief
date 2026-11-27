@@ -373,13 +373,16 @@ export function Sidebar({ onGeneratePrompt }: SidebarProps) {
   };
 
   // Drag and drop handlers
-  const handleDragStart = useCallback((e: React.DragEvent, node: TreePrompt) => {
-    draggingPromptRef.current = node;
-    setDraggingPrompt(node);
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", node.id);
-    e.dataTransfer.setData("application/x-communitybrief-prompt-id", node.id);
-  }, []);
+  const handleDragStart = useCallback(
+    (e: React.DragEvent, node: TreePrompt) => {
+      draggingPromptRef.current = node;
+      setDraggingPrompt(node);
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", node.id);
+      e.dataTransfer.setData("application/x-sonicbrief-prompt-id", node.id);
+    },
+    [],
+  );
 
   const handleDragEnd = useCallback(() => {
     draggingPromptRef.current = null;
@@ -401,12 +404,13 @@ export function Sidebar({ onGeneratePrompt }: SidebarProps) {
     }
   }, []);
 
-  const handleDrop = useCallback(async (e: React.DragEvent, folderId: string) => {
-    const dragged = draggingPromptRef.current ?? draggingPrompt;
-    const draggedPromptId =
-      dragged?.id ||
-      e.dataTransfer.getData("application/x-communitybrief-prompt-id") ||
-      e.dataTransfer.getData("text/plain");
+  const handleDrop = useCallback(
+    async (e: React.DragEvent, folderId: string) => {
+      const dragged = draggingPromptRef.current ?? draggingPrompt;
+      const draggedPromptId =
+        dragged?.id ||
+        e.dataTransfer.getData("application/x-sonicbrief-prompt-id") ||
+        e.dataTransfer.getData("text/plain");
 
       if (!draggedPromptId) {
         handleDragEnd();

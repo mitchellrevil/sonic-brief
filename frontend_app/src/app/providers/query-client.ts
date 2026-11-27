@@ -40,7 +40,11 @@ export const queryClient: QueryClient = new QueryClient({
       staleTime: 30 * 1000,
       gcTime: 5 * 60 * 1000,
       retry: (failureCount, error: any) => {
-        if (error?.response?.status >= 400 && error?.response?.status < 500) {
+        const status = error?.status ?? error?.response?.status;
+        if (typeof status === "number" && status >= 400 && status < 500) {
+          return false;
+        }
+        if (error?.isOffline === true || error?.name === "AuthInteractionRequiredError") {
           return false;
         }
         return failureCount < 2;

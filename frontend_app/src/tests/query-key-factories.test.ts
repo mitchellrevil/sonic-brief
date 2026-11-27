@@ -7,7 +7,7 @@ import { templatesKeys } from "@/shared/data/templates";
 describe("Query Key Factories", () => {
   it("scopes prompt catalog keys by view, item, and pagination", () => {
     expect(templatesKeys.versions("template-1")).toEqual([
-      "community-brief",
+      "sonic-brief",
       "templates",
       "templates",
       "management",
@@ -20,7 +20,7 @@ describe("Query Key Factories", () => {
     expect(
       templatesKeys.versionDiff("template-1", "left-v", "right-v"),
     ).toEqual([
-      "community-brief",
+      "sonic-brief",
       "templates",
       "templates",
       "management",
@@ -58,14 +58,14 @@ describe("Query Key Factories", () => {
 
   it("provides recordings analysis refinement key factories", () => {
     expect(recordingsKeys.analysisHistory("job-1")).toEqual([
-      "community-brief",
+      "sonic-brief",
       "analysis-refinement",
       "history",
       "job-1",
     ]);
 
     expect(recordingsKeys.analysisSuggestions("job-1")).toEqual([
-      "community-brief",
+      "sonic-brief",
       "analysis-refinement",
       "suggestions",
       "job-1",

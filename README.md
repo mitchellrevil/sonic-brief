@@ -73,9 +73,6 @@ Find recordings in one library, filter by date or status, and open completed job
 | I want to…                                 | Read                                                                                    |
 | ------------------------------------------ | --------------------------------------------------------------------------------------- |
 | Configure AI models and template arguments | [Model catalogue](docs/model-catalog.md)                                                |
-| Work on the frontend                       | [Frontend reference](frontend_app/README.md) · [Quickstart](frontend_app/QUICKSTART.md) |
-| Work on the API                            | [Backend reference](backend_app/README.md) · [Quickstart](backend_app/QUICKSTART.md)    |
-| Work on transcription and analysis         | [Worker reference](az-func-audio/README.md) · [Quickstart](az-func-audio/QUICKSTART.md) |
 | Contribute or reproduce screenshots        | [Contributor guide](CONTRIBUTING.md)                                                    |
 
 ## Contributing and support

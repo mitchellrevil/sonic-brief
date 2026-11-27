@@ -15,6 +15,7 @@ class TestJobStatusConstants:
         """Verify JobStatus includes all canonical backend statuses."""
         expected_statuses = {
             "uploaded",
+            "queued",
             "transcribing",
             "transcribed",
             "analysing",

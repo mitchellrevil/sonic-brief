@@ -1,10 +1,12 @@
 """Resolve authenticated users from supported bearer token types."""
 from __future__ import annotations
 
+import asyncio
+from functools import lru_cache
 from typing import Any, Dict, Optional
 
 import jwt
-from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError
+from jwt.exceptions import InvalidTokenError, PyJWKClientConnectionError, PyJWKClientError
 
 from ...core.config import AppConfig
 from ...core.errors.domain import ApplicationError, AuthenticationError, ErrorCode
@@ -35,13 +37,19 @@ class AuthIdentityService:
             if not self._is_entra_configured():
                 raise AuthenticationError("Invalid token: Entra authentication is not configured")
             try:
-                claims = self._build_entra_validator().validate_access_token(token)
+                # Signing-key retrieval uses synchronous HTTP. Keep it off the
+                # event loop so a slow Microsoft response cannot stall the API.
+                claims = await asyncio.to_thread(
+                    self._build_entra_validator().validate_access_token, token
+                )
             except PyJWKClientConnectionError as exc:
                 raise ApplicationError(
                     "Microsoft token verification is temporarily unavailable",
                     ErrorCode.SERVICE_UNAVAILABLE,
                     status_code=503,
                 ) from exc
+            except PyJWKClientError as exc:
+                raise AuthenticationError("Invalid token: signing key could not be verified") from exc
             except InvalidTokenError as exc:
                 raise AuthenticationError(f"Invalid token: {exc}") from exc
             return await self._resolve_entra_user(claims)
@@ -136,6 +144,8 @@ class AuthIdentityService:
                     "full_name": claims.get("name") or email,
                     "permission": PermissionLevel.USER.value,
                     "is_active": True,
+                    "editor_usage_agreement_accepted": False,
+                    "editor_usage_agreement_accepted_at": None,
                     "microsoft_oid": object_id,
                     "microsoft_tid": tenant_id,
                     "auth_source": "entra",
@@ -168,12 +178,12 @@ class AuthIdentityService:
         )
         allowed_client_ids = [app_client_id] if app_client_id else []
 
-        return MicrosoftTokenValidator(
+        return _get_entra_validator(
             tenant_id=tenant_id,
             client_id=configured_audience,
-            audiences=audiences,
-            required_scopes=[_scope_name(entra_api_scope)],
-            allowed_client_ids=allowed_client_ids,
+            audiences=tuple(audiences),
+            required_scopes=(_scope_name(entra_api_scope),),
+            allowed_client_ids=tuple(allowed_client_ids),
             jwks_timeout_seconds=self.config.microsoft_jwks_timeout_seconds,
         )
 
@@ -190,6 +200,27 @@ class AuthIdentityService:
             stripped = value.strip()
             return stripped or None
         return None
+
+
+@lru_cache(maxsize=16)
+def _get_entra_validator(
+    *,
+    tenant_id: Optional[str],
+    client_id: Optional[str],
+    audiences: tuple[str, ...],
+    required_scopes: tuple[str, ...],
+    allowed_client_ids: tuple[str, ...],
+    jwks_timeout_seconds: float,
+) -> MicrosoftTokenValidator:
+    """Reuse expiring signing keys across requests with the same auth policy."""
+    return MicrosoftTokenValidator(
+        tenant_id=tenant_id,
+        client_id=client_id,
+        audiences=list(audiences),
+        required_scopes=list(required_scopes),
+        allowed_client_ids=list(allowed_client_ids),
+        jwks_timeout_seconds=jwks_timeout_seconds,
+    )
 
 
 def _scope_audience(scope: Optional[str]) -> Optional[str]:

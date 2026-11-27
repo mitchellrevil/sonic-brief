@@ -775,7 +775,7 @@ function CatalogForm({ initial }: { initial: InferenceCatalog }) {
                       Full model request arguments, including nested objects and
                       arrays. Template overrides merge into these defaults.
                       Content, credentials, tools and streaming are managed by
-                      Community Brief.
+                      Sonic.
                     </p>
                     <Textarea
                       ref={defaultsRef}

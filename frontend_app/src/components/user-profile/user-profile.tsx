@@ -8,8 +8,8 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
 import PageHeader from "@/components/ui/page-header";
 import { SelfPasswordChangeDialog } from "@/components/user-profile/self-password-change-dialog";
-import { useMicrosoftAccessToken } from "@/features/auth/hooks/useMicrosoftAccessToken";
-import { useMicrosoftProfileImage } from "@/features/auth/hooks/useMicrosoftProfileImage";
+import { useMicrosoftAccessToken } from "@/shared/session/hooks/useMicrosoftAccessToken";
+import { useMicrosoftProfileImage } from "@/shared/session/hooks/useMicrosoftProfileImage";
 import { ThemePicker } from "@/components/theme-picker";
 
 export function UserProfile() {

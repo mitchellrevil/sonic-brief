@@ -1,11 +1,12 @@
 import os
 import asyncio
-import inspect
+import hashlib
 from typing import Optional, AsyncGenerator
 from azure.storage.blob.aio import BlobServiceClient, BlobClient
 from azure.storage.blob import BlobSasPermissions, ContentSettings, generate_blob_sas
 from azure.identity.aio import DefaultAzureCredential
-from azure.core.exceptions import AzureError
+from azure.core import MatchConditions
+from azure.core.exceptions import AzureError, ResourceExistsError, ResourceModifiedError
 from datetime import UTC, datetime, timedelta
 from urllib.parse import unquote, urlparse
 from azure.core.exceptions import ResourceNotFoundError
@@ -144,7 +145,10 @@ class StorageService:
             f"{file_name_without_ext}_{timestamp}/{sanitized_filename}"
         )
 
-    async def generate_upload_sas(self, original_filename: str, owner_user_id: str) -> dict:
+    async def generate_upload_sas(
+        self, original_filename: str, owner_user_id: str, *, blob_name: str | None = None,
+        session_expiry: datetime | None = None,
+    ) -> dict:
         """Generate a write-only SAS URL for direct client-to-blob upload.
 
         Returns a dict with ``blob_url``, ``sas_url`` (full URL with token),
@@ -152,14 +156,14 @@ class StorageService:
         the browser and later reference the blob.
         """
         container_name = self.config.azure_storage_recordings_container
-        blob_name = self._build_direct_upload_blob_name(original_filename, owner_user_id)
+        blob_name = blob_name or self._build_direct_upload_blob_name(original_filename, owner_user_id)
 
         parsed = urlparse(self.config.azure_storage_account_url)
         account_name = parsed.netloc.split(".")[0]
 
         now = datetime.now(UTC)
         start_time = now - timedelta(minutes=5)
-        expiry_time = now + timedelta(hours=1)  # short-lived for security
+        expiry_time = min(now + timedelta(hours=1), session_expiry) if session_expiry else now + timedelta(hours=1)
 
         # Cancellation uses this narrowly scoped SAS to remove a partially
         # committed direct-upload blob. It cannot read or list any blobs.
@@ -176,7 +180,7 @@ class StorageService:
                 expiry=expiry_time,
             )
         else:
-            udk = await self._get_user_delegation_key(start_time)
+            udk = await self._get_user_delegation_key(start_time, required_expiry=expiry_time)
             if udk is None:
                 raise RuntimeError("Unable to obtain user delegation key for SAS generation")
             sas_token = generate_blob_sas(
@@ -258,6 +262,52 @@ class StorageService:
             return props.size
         except ResourceNotFoundError:
             raise FileNotFoundError(f"Blob not found: {blob_url}")
+
+    async def get_blob_size_and_etag(self, blob_url: str) -> tuple[int, str]:
+        """Return the current blob size and ETag for a conditional read."""
+        parsed_url = urlparse(blob_url)
+        path_parts = parsed_url.path.strip("/").split("/")
+        if len(path_parts) < 2:
+            raise ValueError(f"Invalid blob URL: {blob_url}")
+
+        container_name = path_parts[0]
+        blob_name = "/".join(path_parts[1:])
+        blob_client = self.blob_service_client.get_container_client(
+            container_name
+        ).get_blob_client(blob_name)
+        try:
+            properties = await blob_client.get_blob_properties()
+            return properties.size, properties.etag
+        except ResourceNotFoundError:
+            raise FileNotFoundError(f"Blob not found: {blob_url}")
+
+    async def delete_blob(self, blob_url: str) -> None:
+        """Delete a blob by URL; treat an already-missing blob as cleaned up."""
+        if not blob_url:
+            raise ValueError("Blob URL cannot be empty")
+
+        parsed_url = urlparse(blob_url)
+        path_parts = parsed_url.path.strip("/").split("/", 1)
+        if len(path_parts) != 2 or not all(path_parts):
+            raise ValueError("Invalid blob URL format")
+
+        container_name, encoded_blob_name = path_parts
+        blob_name = unquote(encoded_blob_name)
+        blob_client = self.blob_service_client.get_container_client(
+            container_name
+        ).get_blob_client(blob_name)
+        try:
+            await blob_client.delete_blob(delete_snapshots="include")
+        except ResourceNotFoundError:
+            return
+        except BLOB_SERVICE_ERRORS as exc:
+            self.logger.error(
+                "blob_delete_failed",
+                blob_url=blob_url[:80],
+                error_type=type(exc).__name__,
+                exc_info=True,
+            )
+            raise
 
     async def set_blob_metadata(self, blob_url: str, metadata: dict) -> bool:
         """Set custom metadata properties on a blob.
@@ -354,7 +404,7 @@ class StorageService:
         self.logger.warning("blob_sas_token_unavailable", blob_url=blob_url)
         return blob_url
 
-    async def _get_user_delegation_key(self, start_time: datetime):
+    async def _get_user_delegation_key(self, start_time: datetime, *, required_expiry: datetime | None = None):
         """Return a cached user delegation key or fetch a new one if needed."""
         if isinstance(self.credential, str):
             return None
@@ -369,6 +419,7 @@ class StorageService:
                     self._user_delegation_key is not None
                     and cached_expiration is not None
                     and now < cached_expiration - timedelta(minutes=1)
+                    and (required_expiry is None or cached_expiration >= required_expiry)
                 ):
                     return self._user_delegation_key
 
@@ -560,6 +611,43 @@ class StorageService:
             )
             return None
 
+    def _text_blob_client(self, blob_url: str):
+        parsed = urlparse(blob_url)
+        parts = parsed.path.strip("/").split("/", 1)
+        if len(parts) != 2 or not all(parts):
+            raise ValueError("Invalid text blob URL")
+        return self.blob_service_client.get_container_client(parts[0]).get_blob_client(parts[1])
+
+    @staticmethod
+    def _text_blob_version(blob_url: str, etag: str) -> dict[str, str]:
+        if not etag:
+            raise RuntimeError("Analysis blob version is unavailable")
+        parsed = urlparse(blob_url)
+        return {"path": parsed._replace(query="", fragment="").geturl(), "etag": str(etag)}
+
+    async def text_blob_version(self, blob_url: str) -> dict[str, str]:
+        properties = await self._text_blob_client(blob_url).get_blob_properties()
+        return self._text_blob_version(blob_url, properties.etag)
+
+    async def download_text_with_version(self, blob_url: str) -> tuple[str, dict[str, str]]:
+        """Read text and its version from the same download, failing closed on errors."""
+        stream = await self._text_blob_client(blob_url).download_blob()
+        payload = await stream.readall()
+        return payload.decode("utf-8"), self._text_blob_version(blob_url, stream.properties.etag)
+
+    async def replace_text_if_unchanged(
+        self, blob_url: str, text_content: str, *, expected_etag: str,
+    ) -> dict[str, str]:
+        """Replace one known version and return the version produced by that write."""
+        if not expected_etag:
+            raise ValueError("An analysis blob version is required")
+        result = await self._text_blob_client(blob_url).upload_blob(
+            text_content.encode("utf-8"), overwrite=True,
+            content_settings=ContentSettings(content_type="text/markdown; charset=utf-8"),
+            etag=expected_etag, match_condition=MatchConditions.IfNotModified,
+        )
+        return self._text_blob_version(blob_url, result["etag"])
+
     async def upload_text_to_blob(
         self,
         blob_url: str,
@@ -684,7 +772,13 @@ class StorageService:
             )
             return None
 
-    async def upload_file(self, file_path: str, original_filename: str) -> str:
+    async def upload_file(
+        self,
+        file_path: str,
+        original_filename: str,
+        *,
+        stable_blob_name: Optional[str] = None,
+    ) -> str:
         """Upload a file to blob storage"""
         try:
             container_client = self.blob_service_client.get_container_client(
@@ -697,11 +791,16 @@ class StorageService:
                 sanitized_filename=sanitized_filename,
             )
             
-            # Generate blob name with date and nested structure including timestamp for uniqueness
-            current_date = datetime.now(UTC).strftime("%Y-%m-%d")
-            timestamp = datetime.now(UTC).strftime("%H%M%S_%f")[:-3]  # HHMMSS_milliseconds
-            file_name_without_ext = os.path.splitext(sanitized_filename)[0]
-            blob_name = f"{current_date}/{file_name_without_ext}_{timestamp}/{sanitized_filename}"
+            if stable_blob_name is None:
+                # Generate a unique blob name for ordinary multipart uploads.
+                current_date = datetime.now(UTC).strftime("%Y-%m-%d")
+                timestamp = datetime.now(UTC).strftime("%H%M%S_%f")[:-3]
+                file_name_without_ext = os.path.splitext(sanitized_filename)[0]
+                blob_name = f"{current_date}/{file_name_without_ext}_{timestamp}/{sanitized_filename}"
+            else:
+                # Direct completion retries use one server-owned blob per stable
+                # submission identity. Never overwrite bytes already accepted.
+                blob_name = stable_blob_name
 
             blob_client = container_client.get_blob_client(blob_name)
 
@@ -714,7 +813,26 @@ class StorageService:
                         return data.read()
                 
                 file_data = await asyncio.to_thread(_read_file)
-                await blob_client.upload_blob(file_data, overwrite=True)
+                if stable_blob_name is None:
+                    await blob_client.upload_blob(file_data, overwrite=True)
+                else:
+                    content_hash = hashlib.sha256(file_data).hexdigest()
+                    try:
+                        await blob_client.upload_blob(
+                            file_data,
+                            overwrite=False,
+                            metadata={"sha256": content_hash},
+                        )
+                    except ResourceExistsError:
+                        # A previous retry or concurrent completion already
+                        # stored the server-owned copy at this name. Confirm it
+                        # contains the same validated bytes before reusing it.
+                        properties = await blob_client.get_blob_properties()
+                        stored_hash = (properties.metadata or {}).get("sha256")
+                        if stored_hash != content_hash:
+                            raise ResourceModifiedError(
+                                "Direct upload completion observed different bytes"
+                            )
 
             return blob_client.url
 
@@ -1182,7 +1300,7 @@ class StorageService:
                             for run in paragraph.runs:
                                 run.bold = True
     async def stream_blob_content(
-        self, file_blob_url: str
+        self, file_blob_url: str, *, etag: Optional[str] = None
     ) -> AsyncGenerator[bytes, None]:
         """
         Stream content from a blob asynchronously.
@@ -1254,7 +1372,13 @@ class StorageService:
             # Stream the blob content in chunks
             try:
                 async with async_blob_client:
-                    downloader = await async_blob_client.download_blob()
+                    download_options = {}
+                    if etag is not None:
+                        download_options = {
+                            "etag": etag,
+                            "match_condition": MatchConditions.IfNotModified,
+                        }
+                    downloader = await async_blob_client.download_blob(**download_options)
                     # The downloader provides an async iterator of chunks
                     async for chunk in downloader.chunks():
                         yield chunk

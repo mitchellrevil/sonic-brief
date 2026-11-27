@@ -41,7 +41,11 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Card, CardContent } from "@/components/ui/card";
-import { PERMISSION_HIERARCHY, PermissionLevel } from "@/types/permissions";
+import {
+  PERMISSION_HIERARCHY,
+  PermissionLevel,
+  hasPermissionLevel,
+} from "@/types/permissions";
 import { formatDate } from "@/lib/date-utils";
 import {  bulkUpdateUsers } from "@/shared/data/business-units/api";
 import { usersKeys } from "@/features/users/data/keys";
@@ -65,6 +69,38 @@ interface UsersTableProps {
 }
 
 type UserSortOption = "name-asc" | "name-desc" | "role";
+
+function EditorUsageAgreementStatus({ user }: { user: User }) {
+  if (!hasPermissionLevel(user.permission, PermissionLevel.EDITOR)) {
+    return (
+      <Badge variant="outline" className="text-muted-foreground">
+        Not required
+      </Badge>
+    );
+  }
+
+  const accepted = user.editor_usage_agreement_accepted === true;
+
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Badge
+        variant="outline"
+        className={
+          accepted
+            ? "border-green-300 bg-green-50 text-green-800 dark:border-green-800 dark:bg-green-950/40 dark:text-green-200"
+            : "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+        }
+      >
+        {accepted ? "Accepted" : "Not accepted"}
+      </Badge>
+      {accepted && user.editor_usage_agreement_accepted_at && (
+        <span className="text-xs text-muted-foreground">
+          {formatDate(user.editor_usage_agreement_accepted_at)}
+        </span>
+      )}
+    </div>
+  );
+}
 
 export function UsersTable({
   usersLoading,
@@ -462,6 +498,13 @@ export function UsersTable({
                           <Settings className="h-4 w-4" />
                         </Button>
                       </div>
+
+                      <div className="flex items-center justify-between gap-2 text-sm">
+                        <span className="text-muted-foreground">
+                          Usage agreement
+                        </span>
+                        <EditorUsageAgreementStatus user={user} />
+                      </div>
                       
                       <div className="text-xs text-muted-foreground space-y-1">
                         <div>Joined: {user.date ? formatDate(user.date) : 'N/A'}</div>
@@ -496,6 +539,7 @@ export function UsersTable({
                 </TableHead>
                 <TableHead>User</TableHead>
                 <TableHead>Role</TableHead>
+                <TableHead>Usage agreement</TableHead>
                 <TableHead>Business Unit</TableHead>
                 <TableHead>Joined</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
@@ -518,6 +562,7 @@ export function UsersTable({
                     </div>
                   </TableCell>
                   <TableCell><Skeleton className="h-6 w-20 rounded-full" /></TableCell>
+                  <TableCell><Skeleton className="h-6 w-24 rounded-full" /></TableCell>
                   <TableCell><Skeleton className="h-4 w-[100px]" /></TableCell>
                   <TableCell><Skeleton className="h-4 w-[100px]" /></TableCell>
                   <TableCell><Skeleton className="h-8 w-8 ml-auto" /></TableCell>
@@ -525,7 +570,7 @@ export function UsersTable({
               ))
             ) : sortedUsers.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} className="h-24 text-center">
+                <TableCell colSpan={7} className="h-24 text-center">
                   No users found.
                 </TableCell>
               </TableRow>
@@ -562,6 +607,9 @@ export function UsersTable({
                     >
                       {user.permission}
                     </Badge>
+                  </TableCell>
+                  <TableCell>
+                    <EditorUsageAgreementStatus user={user} />
                   </TableCell>
                   <TableCell>
                     {getUserBusinessUnitNames(user) ? (

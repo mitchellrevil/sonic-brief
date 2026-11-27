@@ -138,3 +138,17 @@ def test_build_options_response_uses_configured_origin():
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "https://allowed.example"
     assert response.headers["access-control-allow-methods"] == "GET, OPTIONS"
+
+
+@pytest.mark.asyncio
+async def test_status_stream_keeps_queued_job_open_until_processing():
+    queued = {"id": "job-1", "user_id": "user-1", "status": "queued"}
+    running = {**queued, "status": "transcribing"}
+    job_service = AsyncMock()
+    job_service.get_job.side_effect = [queued, dict(queued), running]
+    service = make_service(job_service)
+    response = await service.open_job_status_stream(
+        job_id="job-1", request=make_request(), current_user={"id": "user-1"},
+    )
+    events = [json.loads(event.removeprefix("data: ").strip()) async for event in response.body_iterator if event.startswith("data: ")]
+    assert [event["status"] for event in events] == ["queued", "transcribing"]

@@ -1,102 +1,65 @@
-/**
- * Auth Interceptor Factory
- *
- * Creates response interceptors for handling authentication errors:
- * - Requests: attach Microsoft Entra or password-login bearer tokens
- * - 401: Attempts forced silent token reacquire and retries the original request
- * - 401 after reacquire failure: clears client auth state and notifies the app
- * - 403: leaves routing to the permission/session layer
- */
 import { isAxiosError } from "axios";
-import type {
-  AxiosError,
-  InternalAxiosRequestConfig,
-} from "axios";
-
-import { notifyAuthSessionInvalidated } from "@/features/auth/lib/auth-events";
-import { clearClientSessionState } from "@/features/auth/lib/auth-storage";
-import { getAccessToken } from "@/features/auth/lib/auth-token";
+import type { AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { mapAxiosErrorToApiError } from "@/lib/errors/errorHandler";
+import { getSessionToken, recoverUnauthorized, throwIfSessionCancelled } from "@/shared/session/policy";
 
 export interface AuthInterceptorConfig {
   retryClient: {
-    request: (config: InternalAxiosRequestConfig) => Promise<unknown>;
+    request: (config: InternalAxiosRequestConfig) => Promise<AxiosResponse<unknown>>;
   };
   shouldAttachAuth?: (url?: string, baseURL?: string) => boolean;
 }
 
 export interface AuthInterceptorHandlers {
   request: (request: InternalAxiosRequestConfig) => Promise<InternalAxiosRequestConfig>;
-  responseError: (error: unknown) => Promise<any>;
+  responseError: (error: unknown) => Promise<AxiosResponse<unknown>>;
 }
 
-function handleUnauthenticated(): void {
-  void clearClientSessionState();
-  notifyAuthSessionInvalidated();
+type AuthRequest = InternalAxiosRequestConfig & { _retry?: boolean };
+
+/** Axios has already transformed request data by the time its response rejects. */
+function canReplay(data: unknown): boolean {
+  return data == null || typeof data === "string" ||
+    data instanceof ArrayBuffer || ArrayBuffer.isView(data) ||
+    (typeof Blob !== "undefined" && data instanceof Blob) ||
+    (typeof FormData !== "undefined" && data instanceof FormData) ||
+    (typeof URLSearchParams !== "undefined" && data instanceof URLSearchParams);
 }
 
-export function createAuthInterceptor(
-  config?: AuthInterceptorConfig,
-): AuthInterceptorHandlers {
-  const request = async (
-    requestConfig: InternalAxiosRequestConfig,
-  ): Promise<InternalAxiosRequestConfig> => {
-    const shouldAttach = config?.shouldAttachAuth?.(
-      requestConfig.url,
-      requestConfig.baseURL,
-    ) ?? true;
+export function createAuthInterceptor(config?: AuthInterceptorConfig): AuthInterceptorHandlers {
+  const shouldAttach = (request: AuthRequest) =>
+    config?.shouldAttachAuth?.(request.url, request.baseURL) ?? true;
 
-    if (!shouldAttach) {
-      return requestConfig;
-    }
-
-    const token = await getAccessToken();
-    if (token) {
-      requestConfig.headers.Authorization = `Bearer ${token}`;
-    }
-
+  const request = async (requestConfig: AuthRequest): Promise<InternalAxiosRequestConfig> => {
+    throwIfSessionCancelled(requestConfig.signal);
+    if (!shouldAttach(requestConfig) || requestConfig._retry) return requestConfig;
+    const token = await getSessionToken(requestConfig.signal);
+    if (token) requestConfig.headers.Authorization = `Bearer ${token}`;
     return requestConfig;
   };
 
-  const responseError = async (error: unknown): Promise<any> => {
-    if (!isAxiosError(error)) {
-      return Promise.reject(error);
+  const responseError = async (error: unknown): Promise<AxiosResponse<unknown>> => {
+    if (!isAxiosError(error)) throw error;
+    const original: AuthRequest | undefined = error.config;
+    throwIfSessionCancelled(original?.signal);
+    if (error.response?.status !== 401 || !config || !original || !shouldAttach(original)) {
+      throw mapAxiosErrorToApiError(error);
     }
-
-    const axiosError = error as AxiosError;
-    const status = axiosError.response?.status;
-    const original = axiosError.config as InternalAxiosRequestConfig & {
-      _retry?: boolean;
-    };
-
-    if (
-      status === 401 &&
-      config &&
-      !original._retry &&
-      config.shouldAttachAuth?.(original.url, original.baseURL) !== false
-    ) {
+    const outcome = await recoverUnauthorized({
+      retried: original._retry === true,
+      replayable: canReplay(original.data),
+      signal: original.signal,
+    });
+    if (outcome.kind === "retry") {
       original._retry = true;
-      try {
-        const token = await getAccessToken({ forceRefresh: true });
-        if (token) {
-          original.headers.Authorization = `Bearer ${token}`;
-        }
-        return config.retryClient.request(original) as any;
-      } catch (_) {
-        handleUnauthenticated();
-        return Promise.reject(mapAxiosErrorToApiError(axiosError));
-      }
+      original.headers.Authorization = `Bearer ${outcome.token}`;
+      throwIfSessionCancelled(original.signal);
+      return config.retryClient.request(original);
     }
-
-    if (status === 401) {
-      handleUnauthenticated();
-    }
-
-    return Promise.reject(mapAxiosErrorToApiError(axiosError));
+    const authError = mapAxiosErrorToApiError(error);
+    if (outcome.kind === "terminal") authError.metadata.authSessionInvalidated = true;
+    throw authError;
   };
 
-  return {
-    request,
-    responseError,
-  };
+  return { request, responseError };
 }

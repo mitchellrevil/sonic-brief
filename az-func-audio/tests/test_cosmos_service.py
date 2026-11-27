@@ -1,5 +1,5 @@
 """
-Unit tests for CosmosService.
+Unit tests for JobRecords.
 
 Tests job CRUD operations, prompt management, session cleanup, and error handling.
 """
@@ -9,7 +9,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from unittest.mock import Mock
 
-from services.cosmos_service import CosmosService, CosmosServiceError
+from azure.core import MatchConditions
+from azure.cosmos.exceptions import CosmosHttpResponseError, CosmosResourceNotFoundError
+from jobs.job_records import JobRecords, CosmosServiceError
 
 
 def test_cosmos_service_prefers_key_over_default_credential(monkeypatch, app_config, mock_cosmos_client):
@@ -21,9 +23,9 @@ def test_cosmos_service_prefers_key_over_default_credential(monkeypatch, app_con
         captured["credential"] = credential
         return mock_cosmos_client
 
-    monkeypatch.setattr("services.cosmos_service.CosmosClient", fake_cosmos_client)
+    monkeypatch.setattr("jobs.job_records.CosmosClient", fake_cosmos_client)
 
-    CosmosService(config=app_config)
+    JobRecords(config=app_config)
 
     assert captured["url"] == app_config.cosmos_endpoint
     assert captured["credential"] == "test-cosmos-key"
@@ -127,51 +129,13 @@ class TestCosmosServiceJobOperations:
         with pytest.raises(CosmosServiceError):
             cosmos_service.get_job_by_id("job-abc-124")  # Different last digit
     
-    def test_get_file_by_blob_url_success(self, cosmos_service, sample_job_data):
-        """Should retrieve job by blob URL."""
-        # Setup
-        blob_url = sample_job_data["file_path"]
-        cosmos_service.jobs_container.query_items = Mock(return_value=[sample_job_data])
-        
-        # Execute
-        result = cosmos_service.get_file_by_blob_url(blob_url)
-        
-        # Verify
-        assert result["file_path"] == blob_url
-        cosmos_service.jobs_container.query_items.assert_called_once()
-        
-        # Check query parameters
-        call_args = cosmos_service.jobs_container.query_items.call_args
-        assert "file_path" in call_args[1]["query"]
-    
-    def test_get_file_by_blob_url_not_found(self, cosmos_service):
-        """Should return None if no job found for blob URL."""
-        cosmos_service.jobs_container.query_items = Mock(return_value=[])
-        
-        # Execute
-        result = cosmos_service.get_file_by_blob_url("https://test.blob/missing.mp3")
-        
-        # Verify
-        assert result is None
-
-    def test_get_file_by_blob_url_suffix_fallback(self, cosmos_service, sample_job_data):
-        """Should fall back to a suffix-based lookup when exact match fails."""
-        blob_url = sample_job_data["file_path"]
-        # First query (exact) returns nothing, second (suffix) returns match
-        cosmos_service.jobs_container.query_items = Mock(side_effect=[[], [sample_job_data]])
-
-        result = cosmos_service.get_file_by_blob_url(blob_url)
-
-        assert result is not None
-        assert result["file_path"] == sample_job_data["file_path"]
-        assert cosmos_service.jobs_container.query_items.call_count == 2
-    
     def test_update_job_status_success(self, cosmos_service, sample_job_data):
         """Should update job status and additional fields."""
         # Setup
         job_id = sample_job_data["id"]
+        sample_job_data["_etag"] = "etag-1"
         cosmos_service.get_job_by_id = Mock(return_value=sample_job_data)
-        cosmos_service.jobs_container.upsert_item = Mock(return_value=sample_job_data)
+        cosmos_service.jobs_container.replace_item = Mock(return_value=sample_job_data)
         
         # Execute
         result = cosmos_service.update_job_status(
@@ -182,13 +146,13 @@ class TestCosmosServiceJobOperations:
         
         # Verify
         assert result["status"] == "processing"
-        cosmos_service.jobs_container.upsert_item.assert_called_once()
+        cosmos_service.jobs_container.replace_item.assert_called_once()
         
         # Check that updated_at was set
-        upserted_item = cosmos_service.jobs_container.upsert_item.call_args.kwargs.get("body")
-        assert "updated_at" in upserted_item
-        assert "expires_at" in upserted_item
-        assert 30 * 86_400 - 2 <= upserted_item["ttl"] <= 30 * 86_400
+        replaced_item = cosmos_service.jobs_container.replace_item.call_args.kwargs.get("body")
+        assert "updated_at" in replaced_item
+        assert "expires_at" in replaced_item
+        assert 30 * 86_400 - 2 <= replaced_item["ttl"] <= 30 * 86_400
 
     def test_upsert_job_preserves_existing_expiry_deadline(self, cosmos_service):
         expires_at = datetime.now(UTC) + timedelta(days=7)
@@ -215,6 +179,44 @@ class TestCosmosServiceJobOperations:
         assert datetime.fromisoformat(job["expires_at"]) == created_at + timedelta(days=30)
         assert 27 * 86_400 - 2 <= job["ttl"] <= 27 * 86_400
     
+    def test_update_job_status_retries_with_latest_job_after_concurrent_unshare(
+        self, cosmos_service, sample_job_data
+    ):
+        """A concurrent share revocation survives a stale Function status write."""
+        stale_job = {
+            **sample_job_data,
+            "_etag": "etag-before-unshare",
+            "shared_with": [{"user_email": "recipient@example.com"}],
+        }
+        current_job = {
+            **sample_job_data,
+            "_etag": "etag-after-unshare",
+        }
+        cosmos_service.get_job_by_id = Mock(side_effect=[stale_job, current_job])
+        cosmos_service.jobs_container.replace_item = Mock(
+            side_effect=[
+                CosmosHttpResponseError(status_code=412, message="Precondition failed"),
+                current_job,
+            ]
+        )
+
+        result = cosmos_service.update_job_status(
+            sample_job_data["id"], "transcribing", transcription_job_id="trans-123"
+        )
+
+        assert "shared_with" not in result
+        assert result["status"] == "transcribing"
+        assert result["transcription_job_id"] == "trans-123"
+        assert cosmos_service.get_job_by_id.call_count == 2
+        assert [
+            call.kwargs["etag"]
+            for call in cosmos_service.jobs_container.replace_item.call_args_list
+        ] == ["etag-before-unshare", "etag-after-unshare"]
+        second_body = cosmos_service.jobs_container.replace_item.call_args_list[1].kwargs["body"]
+        assert "shared_with" not in second_body
+        assert second_body["status"] == "transcribing"
+        assert second_body["transcription_job_id"] == "trans-123"
+
     def test_update_job_status_job_not_found(self, cosmos_service):
         """Should raise ValueError if job doesn't exist."""
         cosmos_service.get_job_by_id = Mock(return_value=None)
@@ -227,8 +229,9 @@ class TestCosmosServiceJobOperations:
         """Should update job with transcription results."""
         # Setup
         job_id = sample_job_data["id"]
+        sample_job_data["_etag"] = "etag-1"
         cosmos_service.get_job_by_id = Mock(return_value=sample_job_data)
-        cosmos_service.jobs_container.upsert_item = Mock(return_value=sample_job_data)
+        cosmos_service.jobs_container.replace_item = Mock(return_value=sample_job_data)
         
         transcription_text = "This is the transcribed content."
         
@@ -241,16 +244,17 @@ class TestCosmosServiceJobOperations:
         )
         
         # Verify
-        upserted_item = cosmos_service.jobs_container.upsert_item.call_args.kwargs.get("body")
-        assert upserted_item["transcription_text"] == transcription_text
-        assert upserted_item["transcription_job_id"] == "trans-456"
+        replaced_item = cosmos_service.jobs_container.replace_item.call_args.kwargs.get("body")
+        assert replaced_item["transcription_text"] == transcription_text
+        assert replaced_item["transcription_job_id"] == "trans-456"
     
     def test_update_job_with_analysis_data(self, cosmos_service, sample_job_data, sample_talking_points):
         """Should update job with analysis results."""
         # Setup
         job_id = sample_job_data["id"]
+        sample_job_data["_etag"] = "etag-1"
         cosmos_service.get_job_by_id = Mock(return_value=sample_job_data)
-        cosmos_service.jobs_container.upsert_item = Mock(return_value=sample_job_data)
+        cosmos_service.jobs_container.replace_item = Mock(return_value=sample_job_data)
         
         analysis_text = "Analysis summary..."
         
@@ -263,9 +267,9 @@ class TestCosmosServiceJobOperations:
         )
         
         # Verify
-        upserted_item = cosmos_service.jobs_container.upsert_item.call_args.kwargs.get("body")
-        assert upserted_item["analysis_text"] == analysis_text
-        assert upserted_item["talking_points"] == sample_talking_points
+        replaced_item = cosmos_service.jobs_container.replace_item.call_args.kwargs.get("body")
+        assert replaced_item["analysis_text"] == analysis_text
+        assert replaced_item["talking_points"] == sample_talking_points
 
 
 @pytest.mark.unit
@@ -314,49 +318,31 @@ class TestCosmosServicePromptOperations:
 class TestCosmosServiceErrorHandling:
     """Test error handling and edge cases."""
     
-    def test_handles_cosmos_exception_on_read(self, cosmos_service):
+    @pytest.mark.parametrize("status_code", [401, 403, 429, 500, 503])
+    def test_handles_cosmos_exception_on_read(self, cosmos_service, status_code):
         """Should wrap Cosmos exceptions in CosmosServiceError."""
         from azure.cosmos.exceptions import CosmosHttpResponseError
         
         cosmos_service.jobs_container.read_item.side_effect = CosmosHttpResponseError(
-            status_code=404,
-            message="Not found"
+            status_code=status_code,
+            message="Read failed"
         )
         
         # Execute & Verify
         with pytest.raises(CosmosServiceError):
             cosmos_service.get_job_by_id("test-id")
     
-    def test_handles_cosmos_exception_on_query(self, cosmos_service):
-        """Should wrap Cosmos exceptions in CosmosServiceError on query."""
-        cosmos_service.jobs_container.query_items.side_effect = RuntimeError("Query failed")
-        
-        # Execute & Verify
-        with pytest.raises(CosmosServiceError):
-            cosmos_service.get_file_by_blob_url("test-url")
-    
     def test_handles_cosmos_exception_on_upsert(self, cosmos_service, sample_job_data):
         """Should wrap Cosmos exceptions in CosmosServiceError on upsert."""
         job_id = sample_job_data["id"]
+        sample_job_data["_etag"] = "etag-1"
         cosmos_service.get_job_by_id = Mock(return_value=sample_job_data)
-        cosmos_service.jobs_container.upsert_item.side_effect = RuntimeError("Upsert failed")
+        cosmos_service.jobs_container.replace_item.side_effect = RuntimeError("Upsert failed")
         
         # Execute & Verify
         with pytest.raises(CosmosServiceError):
             cosmos_service.update_job_status(job_id, "processing")
     
-    def test_query_with_cross_partition(self, cosmos_service):
-        """Should enable cross-partition queries."""
-        cosmos_service.jobs_container.query_items = Mock(return_value=[])
-        
-        # Execute
-        cosmos_service.get_file_by_blob_url("test-url")
-        
-        # Verify cross-partition query enabled
-        call_kwargs = cosmos_service.jobs_container.query_items.call_args[1]
-        assert call_kwargs.get("enable_cross_partition_query") is True
-
-
 @pytest.mark.unit
 class TestCosmosServiceDataIntegrity:
     """Test data validation and integrity checks."""
@@ -364,10 +350,17 @@ class TestCosmosServiceDataIntegrity:
     def test_timestamps_are_updated(self, cosmos_service, sample_job_data):
         """Should update timestamps on job modification."""
         job_id = sample_job_data["id"]
+        sample_job_data["_etag"] = "etag-1"
         cosmos_service.get_job_by_id = Mock(return_value=sample_job_data)
-        cosmos_service.jobs_container.upsert_item = Mock(return_value=sample_job_data)
+        cosmos_service.jobs_container.replace_item = Mock(return_value=sample_job_data)
 
         cosmos_service.update_job_status(job_id, "processing")
 
-        upserted_item = cosmos_service.jobs_container.upsert_item.call_args.kwargs.get("body")
-        assert "updated_at" in upserted_item
+        replaced_item = cosmos_service.jobs_container.replace_item.call_args.kwargs.get("body")
+        assert "updated_at" in replaced_item
+
+
+@pytest.mark.parametrize("exception_type", [CosmosHttpResponseError, CosmosResourceNotFoundError])
+def test_missing_cosmos_job_returns_none(cosmos_service, exception_type):
+    cosmos_service.jobs_container.read_item.side_effect = exception_type(status_code=404, message="Not found")
+    assert cosmos_service.get_job_by_id("expired-job") is None
