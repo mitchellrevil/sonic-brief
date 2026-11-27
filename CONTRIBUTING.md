@@ -1,4 +1,4 @@
-# Contributing to Community Brief
+# Contributing to Sonic Brief
 
 [← Back to the README](README.md)
 

@@ -119,7 +119,7 @@ const context = await browser.newContext({
   serviceWorkers: "block",
 });
 await context.addInitScript(() => {
-  localStorage.setItem("community-install-guidance-dismissed", "true");
+  localStorage.setItem("sonic-install-guidance-dismissed", "true");
   localStorage.setItem("theme", "light");
 });
 const requests = [];
@@ -161,6 +161,7 @@ await context.route("**/*", async (route) => {
 });
 const page = await context.newPage();
 page.setDefaultTimeout(15000);
+page.setDefaultNavigationTimeout(60000);
 page.on("pageerror", (error) => console.error("PAGE ERROR:", error.message));
 async function capture(name) {
   await page.evaluate(() => {
@@ -173,7 +174,7 @@ async function capture(name) {
   await page.waitForTimeout(650); // Let route transitions and responsive layout settle.
   if (page.viewportSize().width >= 768)
     await page
-      .getByRole("img", { name: "Community Brief", exact: true })
+      .getByRole("img", { name: "Sonic Brief", exact: true })
       .first()
       .waitFor();
   if (await page.locator('img[src="/logo.png"]').count())

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.svg" alt="Community Brief — Recording, transcription and meeting analysis" width="100%">
+  <img src="docs/images/banner.svg" alt="Sonic Brief — Recording, transcription and meeting analysis" width="100%">
 </p>
 
 <p align="center">
@@ -21,13 +21,13 @@
 
 ---
 
-Community Brief brings recording, transcription, reusable templates, and AI analysis into one workspace. Capture meetings, organise files, and turn unstructured conversations into reports shaped around your team's workflows.
+Sonic Brief brings recording, transcription, reusable templates, and AI analysis into one workspace. Capture meetings, organise files, and turn unstructured conversations into reports shaped around your team's workflows.
 
 Use it as a foundation for team meetings, project reviews, interviews, and community consultations. You host the application and connect your own identity, storage, and AI services.
 
 ## Product tour
 
-<img src="docs/images/product-tour.png" alt="Community Brief desktop file library alongside its mobile recording interface, using fictional meeting data" width="100%">
+<img src="docs/images/product-tour.png" alt="Sonic Brief desktop file library alongside its mobile recording interface, using fictional meeting data" width="100%">
 
 <p align="center"><sub>Real application screens, captured locally with fictional data. Features depend on permissions and configuration.</sub></p>
 
@@ -83,7 +83,7 @@ Use [GitHub issues](https://github.com/mitchellrevil/community-brief/issues) for
 
 ## Acknowledgements
 
-Community Brief builds on the original [Azure-Samples transcription accelerator](https://github.com/Azure-Samples/sonic-brief). Thank you to its authors and contributors for the application foundation and architecture documentation.
+Sonic Brief builds on the original [Azure-Samples transcription accelerator](https://github.com/Azure-Samples/sonic-brief). Thank you to its authors and contributors for the application foundation and architecture documentation.
 
 ## License
 

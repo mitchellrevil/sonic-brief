@@ -9,7 +9,7 @@ export function SonicBrand({ compact = false, className }: SonicBrandProps) {
   return (
     <div
       role="img"
-      aria-label="Community Brief"
+      aria-label="Sonic Brief"
       className={cn(
         "text-sidebar-foreground flex shrink-0 items-center",
         className,
@@ -27,7 +27,7 @@ export function SonicBrand({ compact = false, className }: SonicBrandProps) {
           aria-hidden="true"
           className="ml-3 flex flex-col text-[1.375rem] leading-[1.05] font-bold tracking-tight"
         >
-          <span>Community</span>
+          <span>Sonic</span>
           <span>Brief</span>
         </span>
       )}

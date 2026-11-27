@@ -39,7 +39,7 @@ Editable parameters define which overrides template editors can set:
 
 Supported kinds are `enum`, `number`, `integer`, `boolean`, `string`, `object` and `array`. Enums provide `values`; numeric fields can provide `min` and `max`. A `depends_on` definition contains `parameter`, `value` and an optional `message`. `conflicts_with` names controls that cannot be used together. The parameter `default` describes the model default for the UI; only **Default arguments** and explicit template overrides are sent. Object overrides merge recursively with default arguments; other values replace them. Existing `reasoning_effort` and `verbosity` aliases remain compatible with Responses requests.
 
-Request content (`model`, `input`, `messages`, `instructions`), credentials, client options, tools and execution mode are owned by Community Brief and cannot be replaced by model arguments. Arguments are limited to 64 KB and must contain finite JSON values.
+Request content (`model`, `input`, `messages`, `instructions`), credentials, client options, tools and execution mode are owned by Sonic Brief and cannot be replaced by model arguments. Arguments are limited to 64 KB and must contain finite JSON values.
 
 | Status | New template selection | Existing template analysis |
 | --- | --- | --- |
