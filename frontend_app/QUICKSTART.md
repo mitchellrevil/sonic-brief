@@ -6,10 +6,9 @@ From `frontend_app/`:
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev
 ```
 
-Open `http://localhost:3000`. For a signed-in local run, create `.env.local` with your development values:
+For a signed-in local run, create `.env.local` with your development values:
 
 ```ini
 VITE_API_URL=http://localhost:8000
@@ -19,6 +18,8 @@ VITE_ENTRA_API_SCOPE=api://<your-api-app-id>/access_as_user
 ```
 
 Configure the matching Entra settings in the API and register `http://localhost:3000/auth-redirect.html` as a SPA redirect URI. Frontend environment variables are included in the browser build, so keep secrets in the API or worker settings.
+
+Start the development server with `pnpm dev` and open `http://localhost:3000`.
 
 ```sh
 pnpm run type-check
