@@ -1,6 +1,6 @@
 import { openDB } from "idb";
 
-export { getAllDrafts, deleteDraftRecording } from "../../src/lib/draft-storage";
+export { deleteDraftRecording, getAllDrafts, getDraftRecording, saveDraftRecording } from "../../src/lib/draft-storage";
 export { getQueuedRecording, getQueuedCount, markRecordingUploaded } from "../../src/lib/pwa-queue";
 export { migrateLegacyRecordings } from "../../src/lib/recording-storage-migration";
 
