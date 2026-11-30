@@ -7,7 +7,7 @@ import {  createAuthQueryClient, mockUsers } from './TestAuth';
 import type {TestRouterProps} from './TestRouter';
 import type {TestThemeConfig} from './TestTheme';
 import type {TestAuthConfig} from './TestAuth';
-import { msalInstance } from '@/features/auth/lib/msal';
+import { msalInstance } from '@/shared/session/lib/msal';
 
 export { TestRouter, type TestRouterProps } from './TestRouter';
 export { TestAuth, mockUsers, createAuthConfig, type TestAuthConfig, type MockUser } from './TestAuth';

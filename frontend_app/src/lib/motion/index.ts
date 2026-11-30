@@ -1,7 +1,7 @@
 /**
  * Framer Motion Foundation - Shared Animation Tokens and Variants
  *
- * This module provides a consistent animation system for Community Brief.
+ * This module provides a consistent animation system for Sonic Brief.
  * All animations follow accessibility guidelines and respect prefers-reduced-motion.
  *
  * Usage:

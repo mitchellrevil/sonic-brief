@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 /**
  * Tests for Chat Component Split
@@ -11,10 +11,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 describe('Chat Component Split', () => {
-  beforeEach(() => {
-    vi.resetModules();
-  });
-
   describe('ChatMessage Component', () => {
     it('should export ChatMessage component', async () => {
       const module = await import('@/components/chat/ChatMessage');

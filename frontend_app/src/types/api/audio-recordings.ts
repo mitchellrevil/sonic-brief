@@ -26,6 +26,7 @@ export interface AnalysisAttempt {
  */
 export type JobStatus =
   | "uploaded"
+  | "queued"
   | "pending"
   | "processing"
   | "transcribing"
@@ -44,6 +45,8 @@ export interface TeamsJobSource {
  * Audio recording/job entity
  */
 export interface AudioRecording {
+  documents?: Array<{ id: string; source_id: string; file_name: string; status: string; download_url?: string; file_size_bytes?: number }>;
+  deleted?: boolean;
   source?: TeamsJobSource;
   transcription_revision?: string;
   teams_event_id?: string;
@@ -68,6 +71,7 @@ export interface AudioRecording {
   _attachments: string;
   _ts: number;
   ttl?: number;
+  expires_at?: string | null;
   // Optional fields that may be present
   displayname?: string;
   display_name?: string;
@@ -84,6 +88,22 @@ export interface AudioRecording {
   shared_by_name?: string;
   shared_with_count?: number;
   shared_with?: Array<SharedUserInfo>;
+}
+
+/** Admin list responses omit processing details and may serialize timestamps. */
+export interface RecordingListItem {
+  id: string;
+  user_id: string;
+  displayname?: string;
+  display_name?: string;
+  file_name?: string;
+  filename?: string;
+  file_path?: string;
+  status?: string;
+  created_at?: string | number;
+  updated_at?: string | number;
+  user_email?: string;
+  deleted?: boolean;
 }
 
 /**

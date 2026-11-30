@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import asyncio
 import os
 import re
 import sys
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -28,11 +26,12 @@ from .core.middleware import (
     SecurityHeadersMiddleware,
 )
 from .core.rate_limit import close_rate_limiter, init_rate_limiter
+from .core.release import read_packaged_release
 from .repositories.system_health import SystemHealthRepository
 from .services.monitoring.system_health_service import SystemHealthService
 from .services.storage.blob_service import StorageService
 from .utils.permission_cache import get_permission_cache
-from .utils.session_lifecycle import heartbeat_threshold_minutes
+from .core.telemetry import initialize_telemetry, instrument_api, shutdown_telemetry
 
 
 _env_path = Path(__file__).resolve().parents[1] / ".env"
@@ -40,6 +39,7 @@ load_dotenv(_env_path, override=False)
 
 config = AppConfig()
 configure_logging(environment=config.environment)
+initialize_telemetry("sonic-api")
 logger = get_logger(__name__)
 
 
@@ -66,6 +66,9 @@ def configure_cors(app: FastAPI, settings: AppConfig) -> None:
             "X-Request-ID",
             "Idempotency-Key",
             "If-Match",
+            "traceparent",
+            "tracestate",
+            "X-Activity-ID",
         ],
         expose_headers=[
             "ETag",
@@ -85,13 +88,10 @@ def configure_middleware(app: FastAPI) -> None:
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(InputValidationMiddleware, dangerous_pattern=dangerous_pattern)
 
-    from .middleware.session_tracking_middleware import SessiontrackingMiddleware
-
-    app.add_middleware(
-        SessiontrackingMiddleware,
-        session_service=lambda: app.state.session_tracking_service,
-    )
     app.add_middleware(RequestContextMiddleware)
+    from .core.database_cost import DatabaseCostMiddleware, cost_diagnostics_enabled
+    if cost_diagnostics_enabled():
+        app.add_middleware(DatabaseCostMiddleware)
 
 
 def _is_test_environment() -> bool:
@@ -110,7 +110,6 @@ def configure_app_state(app: FastAPI, settings: AppConfig) -> None:
     app.state.system_health_service = SystemHealthService(
         SystemHealthRepository(app.state.cosmos_service)
     )
-    app.state.session_tracking_service = None
 
     from .repositories.announcements import AnnouncementRepository
     from .repositories.prompts import PromptRepository
@@ -120,6 +119,7 @@ def configure_app_state(app: FastAPI, settings: AppConfig) -> None:
     from .services.auth.permission_service import PermissionService
     from .services.jobs.job_service import JobService
     from .services.jobs.reprocess_queue import AzureStorageReprocessQueue
+    from .services.jobs.processing_queue import AzureStorageProcessingQueue
     from .services.prompts.prompt_store import PromptStore
 
     app.state.user_repository = UserRepository(
@@ -127,10 +127,12 @@ def configure_app_state(app: FastAPI, settings: AppConfig) -> None:
         permission_cache=app.state.permission_cache,
     )
     app.state.prompt_store = PromptStore(PromptRepository(app.state.cosmos_service))
+    app.state.processing_queue = AzureStorageProcessingQueue(settings)
     app.state.job_service = JobService(
         app.state.storage_service,
         JobRepository(app.state.cosmos_service),
         app.state.prompt_store,
+        command_publisher=app.state.processing_queue,
     )
     app.state.permission_service = PermissionService(
         app.state.permission_cache,
@@ -145,6 +147,8 @@ def configure_app_state(app: FastAPI, settings: AppConfig) -> None:
 
 
 def register_health_routes(app: FastAPI) -> None:
+    packaged_release = read_packaged_release(Path(__file__).resolve().parents[1] / "release.txt")
+
     @app.get("/api/health/live", tags=["health"], include_in_schema=False)
     @app.get("/health/live", tags=["health"])
     async def live_health() -> dict[str, str]:
@@ -159,7 +163,7 @@ def register_health_routes(app: FastAPI) -> None:
             and not cosmos_service.is_available()
         ):
             return {"status": "degraded", "cosmos": "unavailable"}
-        return {"status": "ok"}
+        return {"status": "ok", "release": packaged_release}
 
 
 async def initialize_cosmos(app: FastAPI) -> None:
@@ -181,57 +185,14 @@ async def initialize_cosmos(app: FastAPI) -> None:
     logger.warning("startup.cosmos.unavailable")
 
 
-async def initialize_session_tracking(app: FastAPI) -> asyncio.Task | None:
-    from .services.monitoring.session_persistence import CosmosSessionPersistence
-    from .services.monitoring.session_tracking_service import SessionTrackingService
-
-    cosmos_service = app.state.cosmos_service
-    if not hasattr(cosmos_service, "is_available") or not cosmos_service.is_available():
-        raise RuntimeError("CosmosDB unavailable for session tracking")
-
-    container = getattr(cosmos_service, "sessions_container", None)
-    if container is None:
-        raise RuntimeError(
-            "Cosmos DB sessions container not available for session tracking"
-        )
-
-    app.state.session_tracking_service = SessionTrackingService(
-        CosmosSessionPersistence(container)
-    )
-    await app.state.system_health_service.start_monitoring()
-
-    async def session_cleanup_loop() -> None:
-        while True:
-            stale_minutes = heartbeat_threshold_minutes()
-            stale_time = (
-                datetime.now(UTC) - timedelta(minutes=stale_minutes)
-            ).isoformat()
-            expired = await app.state.session_tracking_service.expire_stale_sessions(
-                stale_before_iso=stale_time
-            )
-            if expired:
-                logger.info("sessions.expired", count=expired)
-            await asyncio.sleep(300)
-
-    return asyncio.create_task(session_cleanup_loop())
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    cleanup_task: asyncio.Task | None = None
     logger.info("startup.started")
 
     try:
-        await init_rate_limiter(config.redis_url, prefix="community-brief")
+        await init_rate_limiter(config.redis_url, prefix="sonic-brief")
         await initialize_cosmos(app)
-        try:
-            cleanup_task = await initialize_session_tracking(app)
-        except RuntimeError as exc:
-            logger.error(
-                "startup.session_tracking_failed",
-                exc_type=type(exc).__name__,
-                error=str(exc),
-            )
+        await app.state.system_health_service.start_monitoring()
 
         validator = StartupValidator(app.state.cosmos_service, config)
         fail_fast = not _is_test_environment()
@@ -252,13 +213,6 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         logger.info("shutdown.started")
-        if cleanup_task:
-            cleanup_task.cancel()
-            try:
-                await cleanup_task
-            except asyncio.CancelledError:
-                pass
-
         try:
             await app.state.system_health_service.stop_monitoring()
         except RuntimeError as exc:
@@ -270,6 +224,7 @@ async def lifespan(app: FastAPI):
             )
 
         try:
+            await app.state.processing_queue.close()
             await app.state.reprocess_queue.close()
         except (AzureError, RuntimeError, ValueError, TypeError, OSError) as exc:
             logger.warning(
@@ -292,19 +247,27 @@ async def lifespan(app: FastAPI):
             )
 
         await close_rate_limiter()
+        shutdown_telemetry()
         logger.info("shutdown.completed")
 
 
 def create_app(
     settings: AppConfig = config, app_lifespan: Optional[Callable] = lifespan
 ) -> FastAPI:
-    app = FastAPI(lifespan=app_lifespan)
+    app = FastAPI(
+        lifespan=app_lifespan,
+        docs_url="/api/docs",
+        openapi_url="/api/openapi.json",
+        redoc_url="/api/redoc",
+        swagger_ui_oauth2_redirect_url="/api/docs/oauth2-redirect",
+    )
     configure_app_state(app, settings)
     configure_cors(app, settings)
     configure_middleware(app)
     register_error_handlers(app)
     register_health_routes(app)
     app.include_router(api_v1_router)
+    instrument_api(app)
     return app
 
 

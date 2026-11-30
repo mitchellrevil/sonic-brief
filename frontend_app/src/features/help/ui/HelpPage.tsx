@@ -1,6 +1,6 @@
 /* eslint-disable import/order */
-import type { Announcement } from "@/features/announcements/data/types";
-import type { SupportContact } from "@/features/users/data/api";
+import type { Announcement } from "@/features/announcements";
+import type { SupportContact } from "@/features/users";
 import { useEffect, useMemo, useState } from "react";
 import {
   Accordion,
@@ -28,13 +28,12 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { SmartBreadcrumb } from "@/components/ui/smart-breadcrumb";
 import {
+  DIGITAL_HUB_REPORT_URL,
   HELP_DOCUMENTATION_URL,
-  SUPPORT_REQUEST_URL,
 } from "@/config/external-links";
-import { getAnnouncementsQuery } from "@/features/announcements/data/queries";
-import { getAnnouncementBody } from "@/features/announcements/lib/announcement-utils";
-import { AnnouncementMarkdown } from "@/features/announcements/ui/AnnouncementMarkdown";
-import { getSupportContactsQuery } from "@/features/users/data/queries";
+import { getAnnouncementBody, getAnnouncementsQuery } from "@/features/announcements";
+import { AnnouncementMarkdown } from "@/features/announcements/views";
+import { getSupportContactsQuery } from "@/features/users";
 import { useBreadcrumbs } from "@/hooks/useBreadcrumbs";
 import { useUserPermissions } from "@/hooks/usePermissions";
 import { parseDate } from "@/lib/date-utils";
@@ -231,49 +230,45 @@ export function HelpPage() {
       <div className="mx-auto w-full max-w-7xl space-y-8 px-4 py-6 sm:px-6 sm:py-8">
         {/* ── Quick links ── */}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {HELP_DOCUMENTATION_URL && (
-            <a
-              href={HELP_DOCUMENTATION_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group border-border/70 bg-card hover:border-primary/40 hover:bg-accent/50 flex items-center gap-3 rounded-xl border p-4 shadow-sm transition-colors"
-            >
-              <div className="bg-primary/10 text-primary flex h-9 w-9 shrink-0 items-center justify-center rounded-lg">
-                <BookOpen className="h-4.5 w-4.5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-foreground text-sm font-medium">
-                  Documentation
-                </p>
-                <p className="text-muted-foreground text-xs">
-                  Guides &amp; reference
-                </p>
-              </div>
-              <ExternalLink className="text-muted-foreground ml-auto h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
-            </a>
-          )}
+          <a
+            href={HELP_DOCUMENTATION_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="group border-border/70 bg-card hover:border-primary/40 hover:bg-accent/50 flex items-center gap-3 rounded-xl border p-4 shadow-sm transition-colors"
+          >
+            <div className="bg-primary/10 text-primary flex h-9 w-9 shrink-0 items-center justify-center rounded-lg">
+              <BookOpen className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-foreground text-sm font-medium">
+                Documentation
+              </p>
+              <p className="text-muted-foreground text-xs">
+                Guides &amp; reference
+              </p>
+            </div>
+            <ExternalLink className="text-muted-foreground ml-auto h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+          </a>
 
-          {SUPPORT_REQUEST_URL && (
-            <a
-              href={SUPPORT_REQUEST_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group border-border/70 bg-card hover:bg-accent/50 flex items-center gap-3 rounded-xl border p-4 shadow-sm transition-colors hover:border-amber-500/40"
-            >
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
-                <TriangleAlert className="h-4.5 w-4.5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-foreground text-sm font-medium">
-                  Request support
-                </p>
-                <p className="text-muted-foreground text-xs">
-                  Configured support channel
-                </p>
-              </div>
-              <ExternalLink className="text-muted-foreground ml-auto h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
-            </a>
-          )}
+          <a
+            href={DIGITAL_HUB_REPORT_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="group border-border/70 bg-card hover:bg-accent/50 flex items-center gap-3 rounded-xl border p-4 shadow-sm transition-colors hover:border-amber-500/40"
+          >
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600">
+              <TriangleAlert className="h-4.5 w-4.5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-foreground text-sm font-medium">
+                Report a system issue
+              </p>
+              <p className="text-muted-foreground text-xs">
+                Digital Hub support
+              </p>
+            </div>
+            <ExternalLink className="text-muted-foreground ml-auto h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-100" />
+          </a>
 
           <Link
             to="/suggest-template"

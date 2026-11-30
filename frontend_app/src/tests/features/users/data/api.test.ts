@@ -24,7 +24,7 @@ describe("exportUsersCSV", () => {
     expect(result).toBe(expectedBlob);
     expect(post).toHaveBeenCalledOnce();
     expect(post).toHaveBeenCalledWith(
-      expect.stringMatching(/\/api\/v1\/analytics\/export\/users\/csv$/),
+      "/api/v1/analytics/export/users/csv",
       { filters: { query: "late", permission: "Editor" } },
       { responseType: "blob" },
     );

@@ -1,1 +1,1 @@
-# Test package for Community Brief backend
+# Test package for Sonic Brief backend

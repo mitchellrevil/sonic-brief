@@ -4,7 +4,7 @@ import type {
   PromptTemplate,
 } from "@/shared/data/templates";
 
-export const PROMPT_FILE_FORMAT = "community-brief-prompt";
+export const PROMPT_FILE_FORMAT = "sonic-brief-prompt";
 export const PROMPT_FILE_FORMAT_VERSION = 1;
 export const MAX_PROMPT_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_PROMPT_CONTENT_CHARS = 25_000;
@@ -32,6 +32,10 @@ const promptFileV1Schema = z
           }),
         preSessionTalkingPoints: z.array(talkingPointSchema).default([]),
         inSessionTalkingPoints: z.array(talkingPointSchema).default([]),
+        transcription_phrases: z
+          .array(z.string().trim().min(1).max(100))
+          .max(100)
+          .default([]),
         analysis_model: z.string().optional(),
         analysis_reasoning: z.string().optional(),
         analysis_verbosity: z.string().optional(),
@@ -65,6 +69,7 @@ export function serializePromptFile(prompt: PromptTemplate): string {
       prompts: prompt.prompts,
       preSessionTalkingPoints: prompt.pre_session_talking_points,
       inSessionTalkingPoints: prompt.in_session_talking_points,
+      transcription_phrases: prompt.transcription_phrases ?? [],
       analysis_model: prompt.analysis_model,
       analysis_reasoning: prompt.analysis_reasoning,
       analysis_verbosity: prompt.analysis_verbosity,
@@ -99,17 +104,17 @@ export function parsePromptFile(
   }
 
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error("This is not a Community Brief template file.");
+    throw new Error("This is not a Sonic Brief template file.");
   }
 
   const envelope = raw as Record<string, unknown>;
   if (envelope.format !== PROMPT_FILE_FORMAT) {
-    throw new Error("This is not a Community Brief template file.");
+    throw new Error("This is not a Sonic Brief template file.");
   }
   if (envelope.format_version !== PROMPT_FILE_FORMAT_VERSION) {
     const version = envelope.format_version ?? "unknown";
     throw new Error(
-      `Template format version ${String(version)} is not supported. Update Community Brief and try again.`,
+      `Template format version ${String(version)} is not supported. Update Sonic Brief and try again.`,
     );
   }
 
@@ -126,6 +131,7 @@ export function parsePromptFile(
     prompts: portableTemplate.prompts,
     pre_session_talking_points: portableTemplate.preSessionTalkingPoints,
     in_session_talking_points: portableTemplate.inSessionTalkingPoints,
+    transcription_phrases: portableTemplate.transcription_phrases,
     analysis_model: portableTemplate.analysis_model,
     analysis_reasoning: portableTemplate.analysis_reasoning,
     analysis_verbosity: portableTemplate.analysis_verbosity,

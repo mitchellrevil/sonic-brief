@@ -1,7 +1,9 @@
 import React from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { AlertCircle } from "lucide-react";
-import { TeamsMeetingPreviewPage } from "../TeamsMeetingPreviewPage";
+import { useJobStatusStream } from "../../hooks/useJobStatusStream";
+import { ViewerPager } from "./ViewerPager";
+import { SourceFileCard } from "./SourceFileCard";
 import { AudioPlayerCard } from "./AudioPlayerCard";
 import { ChatInterface } from "./ChatInterface";
 import { ContentTabs } from "./ContentTabs";
@@ -11,13 +13,13 @@ import { RecordingActionsCard } from "./RecordingActionsCard";
 import { RecordingDetailsCard } from "./RecordingDetailsCard";
 import { RecordingHeader } from "./RecordingHeader";
 import type { SharedUserInfo } from "@/types/api";
+import { featureEvent } from "@/lib/telemetry";
 import { MotionDiv } from "@/components/ui/motion";
 import { Skeleton } from "@/components/ui/skeleton";
 import { downloadAnalysisDocument } from "@/features/recordings/data/api";
 import { JobDeleteDialog } from "@/features/recordings/ui/JobDeleteDialog";
 import { JobShareDialog } from "@/features/recordings/ui/JobShareDialog";
 import { ReprocessAnalysisDialog } from "@/features/recordings/ui/ReprocessAnalysisDialog";
-import { useJobStatusStream } from "@/hooks/useJobStatusStream";
 import { useIsMobile } from "@/hooks/useMobile";
 import { useUserPermissions } from "@/hooks/usePermissions";
 import { getDisplayName } from "@/lib/display-name-utils";
@@ -41,7 +43,7 @@ function getTranscriptionPopoverStorageKey(
   recordingId?: string | undefined,
 ): string | null {
   if (!userId || !recordingId) return null;
-  return `community-brief:${userId}:transcription-popover-dismissed:${recordingId}`;
+  return `sonic-brief:${userId}:transcription-popover-dismissed:${recordingId}`;
 }
 
 function stripUrlQuery(value?: string | null): string {
@@ -75,30 +77,22 @@ function getAnalysisDownloadName(
  * - Data layer: useRecordingData hook centralizes all data fetching
  * - Actions layer: useRecordingActions hook manages all user interactions
  * - Presentation layer: Modular, single-responsibility components
- * - Layout: Responsive grid that adapts mobile → tablet → desktop
+ * - Layout: Responsive grid that adapts mobile â†’ tablet â†’ desktop
  *
  * Component hierarchy:
  * RecordingDetailsPageV3
- * ├── RecordingHeader (breadcrumb, status, actions)
- * ├── AudioPlayerCard (playback controls)
- * ├── ContentTabs (transcription/analysis)
- * ├── RecordingDetailsCard (metadata sidebar)
- * ├── RecordingActionsCard (action buttons sidebar)
- * └── ChatInterface (floating desktop / fullscreen mobile)
+ * â”œâ”€â”€ RecordingHeader (breadcrumb, status, actions)
+ * â”œâ”€â”€ AudioPlayerCard (playback controls)
+ * â”œâ”€â”€ ContentTabs (transcription/analysis)
+ * â”œâ”€â”€ RecordingDetailsCard (metadata sidebar)
+ * â”œâ”€â”€ RecordingActionsCard (action buttons sidebar)
+ * â””â”€â”€ ChatInterface (floating desktop / fullscreen mobile)
  */
 interface RecordingDetailsPageProps {
   backTo?: "/audio-recordings" | "/audio-recordings/shared" | "/admin/all-jobs";
 }
 
-export function RecordingDetailsPage(props: RecordingDetailsPageProps) {
-  const { id } = useParams({ strict: false });
-  if (id?.startsWith("teams:")) {
-    return <TeamsMeetingPreviewPage meetingId={id.slice("teams:".length)} />;
-  }
-  return <PersistedRecordingDetailsPage {...props} />;
-}
-
-function PersistedRecordingDetailsPage({
+export function RecordingDetailsPage({
   backTo = "/audio-recordings",
 }: RecordingDetailsPageProps) {
   const { id: jobId } = useParams({ strict: false });
@@ -160,6 +154,10 @@ function PersistedRecordingDetailsPage({
   // Data layer
   const {
     recording: initialRecording,
+    sources = [],
+    isVtt,
+    selectedSource,
+    setSelectedSource,
     transcriptionText,
     isLoading,
     isError,
@@ -189,7 +187,7 @@ function PersistedRecordingDetailsPage({
 
   // Allowed statuses that should trigger the popover
   const allowedStatuses = React.useMemo(
-    () => new Set(["uploaded", "transcribing", "transcribed", "analysing"]),
+    () => new Set(["queued", "uploaded", "transcribing", "transcribed", "analysing"]),
     [],
   );
 
@@ -260,7 +258,7 @@ function PersistedRecordingDetailsPage({
   // Connect to stream for any non-completed status to track progress
   useJobStatusStream(
     recording?.id,
-    ["uploaded", "transcribing", "transcribed", "analysing"],
+    ["queued", "uploaded", "transcribing", "transcribed", "analysing"],
     {
       onStatusChange: (job) => {
         setRecordingState(job);
@@ -324,6 +322,7 @@ function PersistedRecordingDetailsPage({
       try {
         const blob = await downloadAnalysisDocument(jobId, path);
         handleBlobDownload(blob, downloadName);
+        featureEvent("analysis_download", "succeeded", { job_id: jobId, milestone: "initiated" });
       } catch {
         fileToasts.downloadFailed(downloadName);
       }
@@ -338,8 +337,9 @@ function PersistedRecordingDetailsPage({
         return;
       }
       handleDownload(path, fileName);
+      if (stripUrlQuery(path) === stripUrlQuery(recording?.transcription_file_path)) featureEvent("transcript_download", "succeeded", { job_id: jobId, milestone: "initiated" });
     },
-    [handleDownload, handleDownloadAnalysis, isAnalysisPath],
+    [handleDownload, handleDownloadAnalysis, isAnalysisPath, jobId, recording?.transcription_file_path],
   );
 
   const handleAnalysisUpdated = React.useCallback(
@@ -415,6 +415,18 @@ function PersistedRecordingDetailsPage({
     ? getSubcategoryName(recording.prompt_subcategory_id)
     : undefined;
   const recordingDisplayName = getDisplayName(recording);
+  const file =
+    selectedSource ?? (sources.length > 0 ? sources[0] : undefined);
+  const fileUrl = file ? file.download_url : recording.file_path;
+  const fileName = file ? file.file_name : recordingDisplayName;
+  const multipleFiles = sources.length > 1;
+  const fileIndex = file ? sources.indexOf(file) : 0;
+  const sourcePager = multipleFiles && (
+    <ViewerPager item="attachment" index={fileIndex} count={sources.length}
+      label={`${fileIndex + 1} / ${sources.length}`}
+      onChange={(index) => setSelectedSource(sources[index].id)} />
+  );
+
   const currentUserId = currentUser?.user_id;
   const isOwner = Boolean(currentUserId && recording.user_id === currentUserId);
   const isShared = Boolean(
@@ -446,6 +458,18 @@ function PersistedRecordingDetailsPage({
 
   return (
     <>
+      {/* Header */}
+      <RecordingHeader
+        recording={recording}
+        showRecovery
+        sourceNames={sources.map((source) => source.file_name)}
+        readOnlyName={!canEditRecording}
+        isTinyScreen={isTinyScreen}
+        showTranscriptionPopover={showTranscriptionPopover}
+        onDismissTranscriptionPopover={handleDismissTranscriptionPopover}
+        backTo={backTo}
+      />
+
       <MotionDiv
         key={`content-${recording.id}`}
         variants={staggerContainer}
@@ -453,15 +477,6 @@ function PersistedRecordingDetailsPage({
         animate="visible"
         className="xs:px-3 xs:py-4 xs:space-y-4 mx-auto w-full max-w-7xl space-y-3 px-2 py-3 sm:px-4 lg:px-6"
       >
-        {/* Header */}
-        <RecordingHeader
-          recording={recording}
-          isTinyScreen={isTinyScreen}
-          showTranscriptionPopover={showTranscriptionPopover}
-          onDismissTranscriptionPopover={handleDismissTranscriptionPopover}
-          backTo={backTo}
-        />
-
         {/* Main content grid */}
         <MotionDiv
           variants={fadeInUp}
@@ -472,21 +487,27 @@ function PersistedRecordingDetailsPage({
             variants={fadeInUp}
             className="xs:space-y-4 space-y-3 lg:col-span-2"
           >
-            {/* Audio Player */}
-            {isAudioURL(recording.file_path) && (
-              <AudioPlayerCard
-                audioUrl={recording.file_path}
-                displayName={recordingDisplayName}
-                durationSeconds={recording.audio_duration_seconds ?? undefined}
-                onDownload={() => handleDownload(recording.file_path, "Audio")}
-                onSeekToProvided={handleSeekToProvided}
-                pendingSeek={pendingSeek}
-                isMobile={isMobile}
-              />
+            {fileUrl && isAudioURL(fileUrl) ? (
+              <AudioPlayerCard key={file ? file.id : recording.id} audioUrl={fileUrl}
+                displayName={multipleFiles ? fileName : recordingDisplayName}
+                durationSeconds={multipleFiles ? undefined : recording.audio_duration_seconds}
+                onDownload={() => handleDownload(fileUrl, fileName)} navigation={sourcePager}
+                onSeekToProvided={multipleFiles ? undefined : handleSeekToProvided}
+                pendingSeek={multipleFiles ? undefined : pendingSeek} />
+            ) : (
+              <SourceFileCard name={fileName} navigation={sourcePager}
+                metadata={getPathExtension(fileName).slice(1).toUpperCase()}
+                onDownload={fileUrl ? () => handleDownload(fileUrl, fileName) : undefined} />
             )}
 
             {/* Content Tabs */}
             <ContentTabs
+              multipleSources={(recording.documents?.length ?? 0) > 1}
+              sources={sources}
+              selectedSourceId={selectedSource?.id}
+              onSelectSource={setSelectedSource}
+              onDownloadSource={selectedSource && transcriptionText ? () =>
+                handleBlobDownload(new Blob([transcriptionText], { type: "text/plain;charset=utf-8" }), selectedSource.file_name + ".txt") : undefined}
               transcriptionText={transcriptionText}
               analysisText={recording.analysis_text}
               analysisUpdateKey={analysisUpdateKey}
@@ -496,7 +517,7 @@ function PersistedRecordingDetailsPage({
               jobId={jobId || ""}
               createdAt={String(recording.created_at)}
               transcriptionFilePath={
-                getPathExtension(recording.file_path) === ".vtt"
+                isVtt
                   ? recording.file_path
                   : recording.transcription_file_path || undefined
               }
@@ -534,6 +555,7 @@ function PersistedRecordingDetailsPage({
             className="xs:space-y-4 space-y-3"
           >
             <RecordingDetailsCard
+              sourceCount={sources.length}
               recording={recording}
               categoryDisplay={categoryDisplay}
               subcategoryDisplay={subcategoryDisplay}
@@ -561,7 +583,7 @@ function PersistedRecordingDetailsPage({
               onDownloadTranscription={
                 recording.transcription_file_path
                   ? () =>
-                      handleDownload(
+                      handleContentDownload(
                         recording.transcription_file_path,
                         "Transcription",
                       )

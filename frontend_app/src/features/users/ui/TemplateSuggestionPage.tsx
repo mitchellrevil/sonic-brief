@@ -13,7 +13,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { FileText, Mail, Search } from "lucide-react";
 
 const CONTACT_PAGE_SIZE = 100;
-const TEMPLATE_SUGGESTION_SUBJECT = "Community Brief meeting output feedback";
+const TEMPLATE_SUGGESTION_SUBJECT = "Sonic Brief meeting output feedback";
 
 type TemplateContact = SupportContact;
 

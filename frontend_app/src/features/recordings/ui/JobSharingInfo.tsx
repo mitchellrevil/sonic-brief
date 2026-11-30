@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Clock,
   Edit,
@@ -9,7 +9,8 @@ import {
   Users,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
-import { sharingToasts } from "@/lib/toast-utils";
+import { useUnshareRecording } from "../data/commands/sharing";
+import { getRecordingSharingQuery } from "../data/queries";
 import {
   Card,
   CardContent,
@@ -30,8 +31,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { getJobSharingInfo, unshareJob } from "@/features/recordings/data/api";
-import { recordingsKeys } from "@/features/recordings/data/keys";
 
 interface JobSharingInfoProps {
   jobId: string;
@@ -64,39 +63,18 @@ const permissionColors = {
 };
 
 export function JobSharingInfo({ jobId, jobTitle = "Recording" }: JobSharingInfoProps) {
-  const queryClient = useQueryClient();
 
   const {
     data: sharingInfo,
     isLoading,
     error,
   } = useQuery({
-    queryKey: recordingsKeys.jobSharingInfo(jobId),
-    queryFn: () => getJobSharingInfo(jobId),
+    ...getRecordingSharingQuery(jobId),
     staleTime: 30000, // Cache for 30 seconds
     refetchOnWindowFocus: false, // Don't refetch when tab regains focus
   });
 
-  const unshareJobMutation = useMutation({
-    mutationFn: (userEmail: string) => unshareJob(jobId, userEmail),
-    onSuccess: (_, userEmail) => {
-      // Invalidate all relevant caches to ensure fresh data
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.jobSharingInfo(jobId) });
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.single(jobId) });
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.sharedJobs() });
-      queryClient.invalidateQueries({ queryKey: recordingsKeys.base() });
-      
-      // Show simple success toast
-      sharingToasts.revoked(userEmail);
-    },
-    onError: (err, userEmail) => {
-      sharingToasts.failed(userEmail, err.message, {
-        onRetry: () => {
-          unshareJobMutation.mutate(userEmail);
-        }
-      });
-    },
-  });
+  const unshareJobMutation = useUnshareRecording(jobId);
 
   if (isLoading) {
     return (

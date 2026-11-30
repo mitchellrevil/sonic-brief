@@ -4,7 +4,8 @@ from datetime import UTC, datetime, timedelta
 from math import ceil
 from typing import Any, Dict, List, Optional
 
-from azure.cosmos.exceptions import CosmosResourceNotFoundError
+from azure.core import MatchConditions
+from azure.cosmos.exceptions import CosmosHttpResponseError, CosmosResourceNotFoundError
 
 from ..core.cosmos import CosmosService
 
@@ -32,6 +33,11 @@ class JobRepository:
         except CosmosResourceNotFoundError:
             return None
 
+    async def ensure_recovery_available(self, job_id: str) -> None:
+        from .reprocess_operations import ReprocessOperationRepository
+
+        await ReprocessOperationRepository(self.cosmos).ensure_recovery_available(job_id)
+
     async def query(self, query: str, parameters: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         query_iterator = self.container.query_items(query=query, parameters=parameters)
         items = [item async for item in query_iterator]
@@ -47,6 +53,31 @@ class JobRepository:
     async def replace(self, job_id: str, job_doc: Dict[str, Any]) -> Dict[str, Any]:
         self._preserve_expiry_deadline(job_doc)
         return await self.container.replace_item(item=job_id, body=job_doc)
+
+    async def replace_if_unchanged(
+        self,
+        job_id: str,
+        job_doc: Dict[str, Any],
+        *,
+        expected_etag: Optional[str],
+    ) -> bool:
+        """Replace a job only when its Cosmos version still matches the read."""
+        if not expected_etag:
+            raise ValueError("A Cosmos ETag is required for a conditional job update")
+
+        self._preserve_expiry_deadline(job_doc)
+        try:
+            await self.container.replace_item(
+                item=job_id,
+                body=job_doc,
+                etag=expected_etag,
+                match_condition=MatchConditions.IfNotModified,
+            )
+        except CosmosHttpResponseError as exc:
+            if exc.status_code == 412:
+                return False
+            raise
+        return True
 
     async def delete(self, job_id: str) -> bool:
         try:

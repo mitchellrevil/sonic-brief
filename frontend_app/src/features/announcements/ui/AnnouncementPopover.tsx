@@ -19,8 +19,8 @@ import { cn } from '@/lib/utils';
 import { getStorageItem, setStorageItem } from '@/lib/storage';
 
 const STORAGE_KEYS = {
-  DISMISSED: 'community-brief:announcements-dismissed',
-  READ: 'community-brief:announcements-read',
+  DISMISSED: 'sonic-brief:announcements-dismissed',
+  READ: 'sonic-brief:announcements-read',
 } as const;
 
 function getStoredIds(key: string): Array<string> {

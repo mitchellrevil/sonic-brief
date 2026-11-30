@@ -43,7 +43,7 @@
 
 import {   useInfiniteQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
-import type {UseInfiniteQueryOptions, UseInfiniteQueryResult} from '@tanstack/react-query';
+import type {InfiniteData, UseInfiniteQueryOptions, UseInfiniteQueryResult} from '@tanstack/react-query';
 
 /**
  * Generic paginated API response structure.
@@ -113,7 +113,7 @@ export function useInfinitePagination<T extends PaginatedResponse<any>>(
     pageSize?: number;
     getNextPageParam?: (lastPage: T) => number | undefined;
   }
-): UseInfiniteQueryResult<T, Error> {
+): UseInfiniteQueryResult<InfiniteData<T>, Error> {
   const getNextPageParam = options.getNextPageParam ?? ((lastPage: T) => {
     // Default behavior: if has_more is true, return next offset
     return lastPage.has_more ? lastPage.offset + lastPage.limit : undefined;

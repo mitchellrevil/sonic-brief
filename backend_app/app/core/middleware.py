@@ -4,11 +4,13 @@ import time
 import uuid
 
 import structlog
+from opentelemetry import trace
 from fastapi import Request
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import JSONResponse, Response
+from starlette.datastructures import Headers
+from starlette.responses import JSONResponse
 
 from .logging import get_logger
+from .telemetry import action_context, opaque_id, capture_exception
 
 
 logger = get_logger(__name__)
@@ -32,7 +34,15 @@ DOCS_CONTENT_SECURITY_POLICY = (
     "frame-ancestors 'none';"
 )
 
-DOCS_PATHS = {"/docs", "/redoc", "/openapi.json"}
+DOCS_PATHS = {"/api/docs", "/api/docs/oauth2-redirect", "/api/redoc", "/api/openapi.json"}
+HEALTH_PATHS = {
+    "/health",
+    "/health/live",
+    "/health/ready",
+    "/api/health/live",
+    "/api/health/ready",
+    "/api/v1/health",
+}
 
 
 def _content_security_policy_for_path(path: str) -> str:
@@ -41,41 +51,85 @@ def _content_security_policy_for_path(path: str) -> str:
     return DEFAULT_CONTENT_SECURITY_POLICY
 
 
-class RequestContextMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next) -> Response:
-        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
-        request.state.request_id = request_id
+def _set_response_headers(message, headers: dict[str, str]):
+    if message["type"] != "http.response.start":
+        return message
+    names = {name.lower().encode("latin-1") for name in headers}
+    response_headers = [
+        (name, value)
+        for name, value in message.get("headers", [])
+        if name.lower() not in names
+    ]
+    response_headers.extend(
+        (name.lower().encode("latin-1"), value.encode("latin-1"))
+        for name, value in headers.items()
+    )
+    return {**message, "headers": response_headers}
+
+
+class RequestContextMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        headers = Headers(scope=scope)
+        request_id = opaque_id(headers.get("X-Request-ID")) or str(uuid.uuid4())
+        scope.setdefault("state", {})["request_id"] = request_id
+        method = scope["method"]
+        path = scope.get("path", "")
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(
             request_id=request_id,
-            method=request.method,
-            path=request.url.path,
+            method=method,
+            path=path,
         )
 
         started_at = time.perf_counter()
-        response = await call_next(request)
+        trace.get_current_span().set_attribute("request_id", request_id)
+        status_code = None
+
+        async def send_with_request_id(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                message = _set_response_headers(message, {"X-Request-ID": request_id})
+            await send(message)
+
+        with action_context(headers.get("X-Activity-ID"), request_id=request_id):
+            try:
+                await self.app(scope, receive, send_with_request_id)
+            except Exception as exc:
+                capture_exception(exc, request_id=request_id)
+                raise
 
         duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
-        response.headers["X-Request-ID"] = request_id
+        if path.rstrip("/") in HEALTH_PATHS:
+            return
         logger.info(
             "http.request.completed",
-            method=request.method,
-            path=request.url.path,
-            status_code=response.status_code,
+            method=method,
+            path=path,
+            status_code=status_code,
             duration_ms=duration_ms,
         )
-        return response
 
 
-class InputValidationMiddleware(BaseHTTPMiddleware):
+class InputValidationMiddleware:
     def __init__(self, app, dangerous_pattern):
-        super().__init__(app)
+        self.app = app
         self.dangerous_pattern = dangerous_pattern
 
-    async def dispatch(self, request: Request, call_next) -> Response:
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        request = Request(scope, receive=receive)
         for name, value in request.query_params.items():
             if self.dangerous_pattern.search(str(value)):
-                return JSONResponse(
+                response = JSONResponse(
                     status_code=400,
                     content={
                         "error": {
@@ -85,9 +139,10 @@ class InputValidationMiddleware(BaseHTTPMiddleware):
                         }
                     },
                 )
+                return await response(scope, receive, send)
 
         if self.dangerous_pattern.search(str(request.url.path)):
-            return JSONResponse(
+            response = JSONResponse(
                 status_code=400,
                 content={
                     "error": {
@@ -97,19 +152,34 @@ class InputValidationMiddleware(BaseHTTPMiddleware):
                     }
                 },
             )
+            return await response(scope, receive, send)
 
-        return await call_next(request)
+        await self.app(scope, receive, send)
 
 
-class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next) -> Response:
-        response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["X-XSS-Protection"] = "1; mode=block"
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Content-Security-Policy"] = _content_security_policy_for_path(
-            request.url.path
-        )
-        return response
+class SecurityHeadersMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        path = scope.get("path", "")
+
+        async def send_with_security_headers(message):
+            if message["type"] == "http.response.start":
+                message = _set_response_headers(
+                    message,
+                    {
+                        "X-Content-Type-Options": "nosniff",
+                        "X-Frame-Options": "DENY",
+                        "X-XSS-Protection": "1; mode=block",
+                        "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+                        "Referrer-Policy": "strict-origin-when-cross-origin",
+                        "Content-Security-Policy": _content_security_policy_for_path(path),
+                    },
+                )
+            await send(message)
+
+        await self.app(scope, receive, send_with_security_headers)

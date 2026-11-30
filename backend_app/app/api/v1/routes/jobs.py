@@ -1,6 +1,11 @@
 from typing import Annotated, Any, Dict, Optional
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from ....deps import get_prompt_catalog
+from ....services.uploads.upload_workflow_service import validate_prompt_template_usage
+from ....services.jobs.document_job_service import DocumentJobService
+
 
 from ....core.auth import get_current_user
 from ....core.rate_limit import standard_rate_limit, upload_limit
@@ -25,7 +30,9 @@ from ....services.jobs.job_route_workflow_service import JobRouteWorkflowService
 from ....services.jobs.job_upload_service import JobUploadService
 from ....services.interfaces import StorageServiceInterface
 
-router = APIRouter(prefix="", tags=["jobs"], dependencies=[Depends(standard_rate_limit)])
+router = APIRouter(
+    prefix="", tags=["jobs"], dependencies=[Depends(standard_rate_limit)]
+)
 
 
 @router.get("/jobs")
@@ -84,6 +91,7 @@ async def get_job_transcription(
     current_user: Dict[str, Any] = Depends(get_current_user),
     job_svc: JobService = Depends(get_job_service),
     storage_service: StorageServiceInterface = Depends(get_storage_service),
+    document_id: str | None = None,
 ):
     text = await JobRouteWorkflowService(
         job_service=job_svc,
@@ -91,12 +99,15 @@ async def get_job_transcription(
     ).get_transcription_text(
         job_id=job_id,
         current_user=current_user,
+        document_id=document_id,
     )
 
     def stream_text():
         yield text.encode("utf-8")
 
-    media_type = "text/vtt" if text.lstrip("\ufeff").startswith("WEBVTT") else "text/plain"
+    media_type = (
+        "text/vtt" if text.lstrip("\ufeff").startswith("WEBVTT") else "text/plain"
+    )
     return StreamingResponse(stream_text(), media_type=media_type)
 
 
@@ -150,7 +161,9 @@ async def update_job_transcription_speakers(
     current_user: Dict[str, Any] = Depends(get_current_user),
     job_svc: JobService = Depends(get_job_service),
 ):
-    return await JobRouteWorkflowService(job_service=job_svc).update_transcription_speaker_names(
+    return await JobRouteWorkflowService(
+        job_service=job_svc
+    ).update_transcription_speaker_names(
         job_id=job_id,
         speaker_names=update_request.speaker_names,
         current_user=current_user,
@@ -164,7 +177,9 @@ async def create_job(
     prompt_subcategory_id: Optional[str] = Form(None),
     pre_session_form_data: Optional[str] = Form(None),
     recording_consent: Optional[str] = Form(None),
-    teams_event_id: Annotated[Optional[str], Form(min_length=1, max_length=2048)] = None,
+    teams_event_id: Annotated[
+        Optional[str], Form(min_length=1, max_length=2048)
+    ] = None,
     current_user: Dict[str, Any] = Depends(get_current_user),
     job_upload_service: JobUploadService = Depends(get_job_upload_service),
 ):
@@ -176,7 +191,9 @@ async def create_job(
         pre_session_form_data=pre_session_form_data,
         teams_event_id=teams_event_id,
         recording_consent=(
-            RecordingConsentEvidenceRequest.model_validate_json(recording_consent).model_dump(mode="json")
+            RecordingConsentEvidenceRequest.model_validate_json(
+                recording_consent
+            ).model_dump(mode="json")
             if recording_consent
             else None
         ),
@@ -227,3 +244,85 @@ async def restore_job(
         job_permissions=job_permissions,
     ).restore_job(job_id=job_id, current_user=current_user)
 
+
+# Document uploads remain a draft until the owner explicitly starts processing.
+
+
+class DocumentJobRequest(BaseModel):
+    filenames: list[Annotated[str, Field(min_length=1, max_length=255)]] = Field(
+        min_length=1, max_length=10
+    )
+    file_sizes: list[Annotated[int, Field(ge=0)]] | None = Field(
+        default=None, max_length=10
+    )
+    prompt_category_id: str
+    prompt_subcategory_id: str
+    pre_session_form_data: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/document-jobs", dependencies=[Depends(upload_limit)])
+async def create_document_job(
+    payload: DocumentJobRequest,
+    current_user=Depends(get_current_user),
+    job_svc=Depends(get_job_service),
+    catalog=Depends(get_prompt_catalog),
+):
+    await validate_prompt_template_usage(
+        prompt_catalog=catalog,
+        current_user=current_user,
+        prompt_subcategory_id=payload.prompt_subcategory_id,
+        prompt_category_id=payload.prompt_category_id,
+    )
+    return await DocumentJobService(job_svc).create(
+        current_user,
+        payload.filenames,
+        payload.model_dump(exclude={"filenames", "file_sizes"}),
+        payload.file_sizes,
+    )
+
+
+@router.delete("/jobs/{job_id}/documents/{document_id}")
+async def remove_job_document(
+    job_id: str,
+    document_id: str,
+    current_user=Depends(get_current_user),
+    job_svc=Depends(get_job_service),
+):
+    return await DocumentJobService(job_svc).remove(job_id, document_id, current_user)
+
+
+@router.post("/jobs/{job_id}/start")
+async def start_document_job(
+    job_id: str,
+    current_user=Depends(get_current_user),
+    job_svc=Depends(get_job_service),
+    catalog=Depends(get_prompt_catalog),
+):
+    workflow = DocumentJobService(job_svc)
+    job = await workflow.owned_job(job_id, current_user)
+    await validate_prompt_template_usage(
+        prompt_catalog=catalog,
+        current_user=current_user,
+        prompt_subcategory_id=job.get("prompt_subcategory_id"),
+        prompt_category_id=job.get("prompt_category_id"),
+    )
+    return await workflow.start(job_id, current_user)
+
+
+@router.post("/jobs/{job_id}/retry")
+async def retry_failed_job(
+    job_id: str,
+    document_id: str | None = Query(None),
+    current_user=Depends(get_current_user),
+    job_svc=Depends(get_job_service),
+    catalog=Depends(get_prompt_catalog),
+):
+    workflow = DocumentJobService(job_svc)
+    job = await workflow.owned_job(job_id, current_user)
+    await validate_prompt_template_usage(
+        prompt_catalog=catalog,
+        current_user=current_user,
+        prompt_subcategory_id=job.get("prompt_subcategory_id"),
+        prompt_category_id=job.get("prompt_category_id"),
+    )
+    return await workflow.retry(job_id, current_user, document_id)

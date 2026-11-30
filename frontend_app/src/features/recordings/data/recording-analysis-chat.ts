@@ -2,6 +2,7 @@ import type { ToolApprovalRequest } from "@/shared/agent-chat/types";
 import { addMissingToolResults, latestAgUiSnapshot } from "@/shared/agent-chat/ag-ui-messages";
 import { CHAT_ENDPOINTS } from "@/shared/api/constants";
 import { fetchWithAuth, streamWithAuth } from "@/shared/api/client/fetchClient";
+import { newActionId } from "@/lib/telemetry";
 
 export async function getChatHistory(jobId: string): Promise<any> {
   const response = await fetchWithAuth(CHAT_ENDPOINTS.getHistory(jobId), {
@@ -19,6 +20,8 @@ export function streamChatResponse(
   conversationHistory: Array<any> = [],
   maxTokens: number = 2000,
   approval?: ToolApprovalRequest & { approved: boolean },
+  actionId = newActionId(),
+  signal?: AbortSignal,
 ): Promise<Response> {
   const snapshot = latestAgUiSnapshot(conversationHistory);
   if (approval && !snapshot) {
@@ -40,18 +43,19 @@ export function streamChatResponse(
   };
   if (approval) {
     body.resume = {
-      id: approval.callId,
+      id: approval.id,
       value: {
         accepted: approval.approved,
-        function_call_id: approval.callId,
       },
     };
   }
 
   return streamWithAuth(CHAT_ENDPOINTS.streamChat(jobId), {
+    signal,
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      "X-Activity-ID": actionId,
     },
     body: JSON.stringify(body),
   });

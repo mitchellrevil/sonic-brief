@@ -9,31 +9,35 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as LogoutRouteImport } from './routes/logout'
-import { Route as LoginRouteImport } from './routes/login'
-import { Route as LayoutRouteImport } from './routes/_layout'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as LayoutUnauthorisedIndexRouteImport } from './routes/_layout/unauthorised/index'
-import { Route as LayoutSuggestTemplateIndexRouteImport } from './routes/_layout/suggest-template/index'
-import { Route as LayoutSimpleUploadIndexRouteImport } from './routes/_layout/simple-upload/index'
-import { Route as LayoutPromptManagementIndexRouteImport } from './routes/_layout/prompt-management/index'
-import { Route as LayoutProfileIndexRouteImport } from './routes/_layout/profile/index'
-import { Route as LayoutHelpIndexRouteImport } from './routes/_layout/help/index'
-import { Route as LayoutAudioUploadIndexRouteImport } from './routes/_layout/audio-upload/index'
-import { Route as LayoutAudioRecordingsIndexRouteImport } from './routes/_layout/audio-recordings/index'
-import { Route as LayoutAnalyticsIndexRouteImport } from './routes/_layout/analytics/index'
+import { Route as LayoutRouteImport } from './routes/_layout'
+import { Route as LoginRouteImport } from './routes/login'
+import { Route as LogoutRouteImport } from './routes/logout'
 import { Route as LayoutAdminIndexRouteImport } from './routes/_layout/admin/index'
+import { Route as LayoutAnalyticsIndexRouteImport } from './routes/_layout/analytics/index'
+import { Route as LayoutAudioRecordingsIndexRouteImport } from './routes/_layout/audio-recordings/index'
 import { Route as LayoutAudioRecordingsIdRouteImport } from './routes/_layout/audio-recordings/$id'
-import { Route as LayoutAudioRecordingsSharedIndexRouteImport } from './routes/_layout/audio-recordings/shared/index'
-import { Route as LayoutAdminUserManagementIndexRouteImport } from './routes/_layout/admin/user-management/index'
-import { Route as LayoutAdminDeletedJobsIndexRouteImport } from './routes/_layout/admin/deleted-jobs/index'
-import { Route as LayoutAdminAnnouncementsIndexRouteImport } from './routes/_layout/admin/announcements/index'
+import { Route as LayoutAudioUploadIndexRouteImport } from './routes/_layout/audio-upload/index'
+import { Route as LayoutHelpIndexRouteImport } from './routes/_layout/help/index'
+import { Route as LayoutProfileIndexRouteImport } from './routes/_layout/profile/index'
+import { Route as LayoutPromptManagementIndexRouteImport } from './routes/_layout/prompt-management/index'
+import { Route as LayoutSimpleUploadIndexRouteImport } from './routes/_layout/simple-upload/index'
+import { Route as LayoutSuggestTemplateIndexRouteImport } from './routes/_layout/suggest-template/index'
+import { Route as LayoutUnauthorisedIndexRouteImport } from './routes/_layout/unauthorised/index'
 import { Route as LayoutAdminAllJobsIndexRouteImport } from './routes/_layout/admin/all-jobs/index'
+import { Route as LayoutAdminAnnouncementsIndexRouteImport } from './routes/_layout/admin/announcements/index'
+import { Route as LayoutAdminDeletedJobsIndexRouteImport } from './routes/_layout/admin/deleted-jobs/index'
+import { Route as LayoutAdminUserManagementIndexRouteImport } from './routes/_layout/admin/user-management/index'
 import { Route as LayoutAdminUsersUserIdRouteImport } from './routes/_layout/admin/users/$userId'
+import { Route as LayoutAudioRecordingsSharedIndexRouteImport } from './routes/_layout/audio-recordings/shared/index'
 
-const LogoutRoute = LogoutRouteImport.update({
-  id: '/logout',
-  path: '/logout',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LayoutRoute = LayoutRouteImport.update({
+  id: '/_layout',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -41,29 +45,47 @@ const LoginRoute = LoginRouteImport.update({
   path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
-const LayoutRoute = LayoutRouteImport.update({
-  id: '/_layout',
+const LogoutRoute = LogoutRouteImport.update({
+  id: '/logout',
+  path: '/logout',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const LayoutUnauthorisedIndexRoute = LayoutUnauthorisedIndexRouteImport.update({
-  id: '/unauthorised/',
-  path: '/unauthorised/',
+const LayoutAdminIndexRoute = LayoutAdminIndexRouteImport.update({
+  id: '/admin/',
+  path: '/admin/',
   getParentRoute: () => LayoutRoute,
 } as any)
-const LayoutSuggestTemplateIndexRoute =
-  LayoutSuggestTemplateIndexRouteImport.update({
-    id: '/suggest-template/',
-    path: '/suggest-template/',
+const LayoutAnalyticsIndexRoute = LayoutAnalyticsIndexRouteImport.update({
+  id: '/analytics/',
+  path: '/analytics/',
+  getParentRoute: () => LayoutRoute,
+} as any).lazy(() =>
+  import('./routes/_layout/analytics/index.lazy').then((d) => d.Route),
+)
+const LayoutAudioRecordingsIndexRoute =
+  LayoutAudioRecordingsIndexRouteImport.update({
+    id: '/audio-recordings/',
+    path: '/audio-recordings/',
     getParentRoute: () => LayoutRoute,
   } as any)
-const LayoutSimpleUploadIndexRoute = LayoutSimpleUploadIndexRouteImport.update({
-  id: '/simple-upload/',
-  path: '/simple-upload/',
+const LayoutAudioRecordingsIdRoute = LayoutAudioRecordingsIdRouteImport.update({
+  id: '/audio-recordings/$id',
+  path: '/audio-recordings/$id',
+  getParentRoute: () => LayoutRoute,
+} as any)
+const LayoutAudioUploadIndexRoute = LayoutAudioUploadIndexRouteImport.update({
+  id: '/audio-upload/',
+  path: '/audio-upload/',
+  getParentRoute: () => LayoutRoute,
+} as any)
+const LayoutHelpIndexRoute = LayoutHelpIndexRouteImport.update({
+  id: '/help/',
+  path: '/help/',
+  getParentRoute: () => LayoutRoute,
+} as any)
+const LayoutProfileIndexRoute = LayoutProfileIndexRouteImport.update({
+  id: '/profile/',
+  path: '/profile/',
   getParentRoute: () => LayoutRoute,
 } as any)
 const LayoutPromptManagementIndexRoute =
@@ -76,57 +98,36 @@ const LayoutPromptManagementIndexRoute =
       (d) => d.Route,
     ),
   )
-const LayoutProfileIndexRoute = LayoutProfileIndexRouteImport.update({
-  id: '/profile/',
-  path: '/profile/',
+const LayoutSimpleUploadIndexRoute = LayoutSimpleUploadIndexRouteImport.update({
+  id: '/simple-upload/',
+  path: '/simple-upload/',
   getParentRoute: () => LayoutRoute,
 } as any)
-const LayoutHelpIndexRoute = LayoutHelpIndexRouteImport.update({
-  id: '/help/',
-  path: '/help/',
-  getParentRoute: () => LayoutRoute,
-} as any)
-const LayoutAudioUploadIndexRoute = LayoutAudioUploadIndexRouteImport.update({
-  id: '/audio-upload/',
-  path: '/audio-upload/',
-  getParentRoute: () => LayoutRoute,
-} as any)
-const LayoutAudioRecordingsIndexRoute =
-  LayoutAudioRecordingsIndexRouteImport.update({
-    id: '/audio-recordings/',
-    path: '/audio-recordings/',
+const LayoutSuggestTemplateIndexRoute =
+  LayoutSuggestTemplateIndexRouteImport.update({
+    id: '/suggest-template/',
+    path: '/suggest-template/',
     getParentRoute: () => LayoutRoute,
   } as any)
-const LayoutAnalyticsIndexRoute = LayoutAnalyticsIndexRouteImport.update({
-  id: '/analytics/',
-  path: '/analytics/',
+const LayoutUnauthorisedIndexRoute = LayoutUnauthorisedIndexRouteImport.update({
+  id: '/unauthorised/',
+  path: '/unauthorised/',
+  getParentRoute: () => LayoutRoute,
+} as any)
+const LayoutAdminAllJobsIndexRoute = LayoutAdminAllJobsIndexRouteImport.update({
+  id: '/admin/all-jobs/',
+  path: '/admin/all-jobs/',
   getParentRoute: () => LayoutRoute,
 } as any).lazy(() =>
-  import('./routes/_layout/analytics/index.lazy').then((d) => d.Route),
+  import('./routes/_layout/admin/all-jobs/index.lazy').then((d) => d.Route),
 )
-const LayoutAdminIndexRoute = LayoutAdminIndexRouteImport.update({
-  id: '/admin/',
-  path: '/admin/',
-  getParentRoute: () => LayoutRoute,
-} as any)
-const LayoutAudioRecordingsIdRoute = LayoutAudioRecordingsIdRouteImport.update({
-  id: '/audio-recordings/$id',
-  path: '/audio-recordings/$id',
-  getParentRoute: () => LayoutRoute,
-} as any)
-const LayoutAudioRecordingsSharedIndexRoute =
-  LayoutAudioRecordingsSharedIndexRouteImport.update({
-    id: '/audio-recordings/shared/',
-    path: '/audio-recordings/shared/',
-    getParentRoute: () => LayoutRoute,
-  } as any)
-const LayoutAdminUserManagementIndexRoute =
-  LayoutAdminUserManagementIndexRouteImport.update({
-    id: '/admin/user-management/',
-    path: '/admin/user-management/',
+const LayoutAdminAnnouncementsIndexRoute =
+  LayoutAdminAnnouncementsIndexRouteImport.update({
+    id: '/admin/announcements/',
+    path: '/admin/announcements/',
     getParentRoute: () => LayoutRoute,
   } as any).lazy(() =>
-    import('./routes/_layout/admin/user-management/index.lazy').then(
+    import('./routes/_layout/admin/announcements/index.lazy').then(
       (d) => d.Route,
     ),
   )
@@ -140,28 +141,27 @@ const LayoutAdminDeletedJobsIndexRoute =
       (d) => d.Route,
     ),
   )
-const LayoutAdminAnnouncementsIndexRoute =
-  LayoutAdminAnnouncementsIndexRouteImport.update({
-    id: '/admin/announcements/',
-    path: '/admin/announcements/',
+const LayoutAdminUserManagementIndexRoute =
+  LayoutAdminUserManagementIndexRouteImport.update({
+    id: '/admin/user-management/',
+    path: '/admin/user-management/',
     getParentRoute: () => LayoutRoute,
   } as any).lazy(() =>
-    import('./routes/_layout/admin/announcements/index.lazy').then(
+    import('./routes/_layout/admin/user-management/index.lazy').then(
       (d) => d.Route,
     ),
   )
-const LayoutAdminAllJobsIndexRoute = LayoutAdminAllJobsIndexRouteImport.update({
-  id: '/admin/all-jobs/',
-  path: '/admin/all-jobs/',
-  getParentRoute: () => LayoutRoute,
-} as any).lazy(() =>
-  import('./routes/_layout/admin/all-jobs/index.lazy').then((d) => d.Route),
-)
 const LayoutAdminUsersUserIdRoute = LayoutAdminUsersUserIdRouteImport.update({
   id: '/admin/users/$userId',
   path: '/admin/users/$userId',
   getParentRoute: () => LayoutRoute,
 } as any)
+const LayoutAudioRecordingsSharedIndexRoute =
+  LayoutAudioRecordingsSharedIndexRouteImport.update({
+    id: '/audio-recordings/shared/',
+    path: '/audio-recordings/shared/',
+    getParentRoute: () => LayoutRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -310,18 +310,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/logout': {
-      id: '/logout'
-      path: '/logout'
-      fullPath: '/logout'
-      preLoaderRoute: typeof LogoutRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/login': {
-      id: '/login'
-      path: '/login'
-      fullPath: '/login'
-      preLoaderRoute: typeof LoginRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_layout': {
@@ -331,67 +324,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_layout/unauthorised/': {
-      id: '/_layout/unauthorised/'
-      path: '/unauthorised'
-      fullPath: '/unauthorised/'
-      preLoaderRoute: typeof LayoutUnauthorisedIndexRouteImport
-      parentRoute: typeof LayoutRoute
+    '/logout': {
+      id: '/logout'
+      path: '/logout'
+      fullPath: '/logout'
+      preLoaderRoute: typeof LogoutRouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_layout/suggest-template/': {
-      id: '/_layout/suggest-template/'
-      path: '/suggest-template'
-      fullPath: '/suggest-template/'
-      preLoaderRoute: typeof LayoutSuggestTemplateIndexRouteImport
-      parentRoute: typeof LayoutRoute
-    }
-    '/_layout/simple-upload/': {
-      id: '/_layout/simple-upload/'
-      path: '/simple-upload'
-      fullPath: '/simple-upload/'
-      preLoaderRoute: typeof LayoutSimpleUploadIndexRouteImport
-      parentRoute: typeof LayoutRoute
-    }
-    '/_layout/prompt-management/': {
-      id: '/_layout/prompt-management/'
-      path: '/prompt-management'
-      fullPath: '/prompt-management/'
-      preLoaderRoute: typeof LayoutPromptManagementIndexRouteImport
-      parentRoute: typeof LayoutRoute
-    }
-    '/_layout/profile/': {
-      id: '/_layout/profile/'
-      path: '/profile'
-      fullPath: '/profile/'
-      preLoaderRoute: typeof LayoutProfileIndexRouteImport
-      parentRoute: typeof LayoutRoute
-    }
-    '/_layout/help/': {
-      id: '/_layout/help/'
-      path: '/help'
-      fullPath: '/help/'
-      preLoaderRoute: typeof LayoutHelpIndexRouteImport
-      parentRoute: typeof LayoutRoute
-    }
-    '/_layout/audio-upload/': {
-      id: '/_layout/audio-upload/'
-      path: '/audio-upload'
-      fullPath: '/audio-upload/'
-      preLoaderRoute: typeof LayoutAudioUploadIndexRouteImport
-      parentRoute: typeof LayoutRoute
-    }
-    '/_layout/audio-recordings/': {
-      id: '/_layout/audio-recordings/'
-      path: '/audio-recordings'
-      fullPath: '/audio-recordings/'
-      preLoaderRoute: typeof LayoutAudioRecordingsIndexRouteImport
+    '/_layout/admin/': {
+      id: '/_layout/admin/'
+      path: '/admin'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof LayoutAdminIndexRouteImport
       parentRoute: typeof LayoutRoute
     }
     '/_layout/analytics/': {
@@ -401,11 +352,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutAnalyticsIndexRouteImport
       parentRoute: typeof LayoutRoute
     }
-    '/_layout/admin/': {
-      id: '/_layout/admin/'
-      path: '/admin'
-      fullPath: '/admin/'
-      preLoaderRoute: typeof LayoutAdminIndexRouteImport
+    '/_layout/audio-recordings/': {
+      id: '/_layout/audio-recordings/'
+      path: '/audio-recordings'
+      fullPath: '/audio-recordings/'
+      preLoaderRoute: typeof LayoutAudioRecordingsIndexRouteImport
       parentRoute: typeof LayoutRoute
     }
     '/_layout/audio-recordings/$id': {
@@ -415,32 +366,53 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutAudioRecordingsIdRouteImport
       parentRoute: typeof LayoutRoute
     }
-    '/_layout/audio-recordings/shared/': {
-      id: '/_layout/audio-recordings/shared/'
-      path: '/audio-recordings/shared'
-      fullPath: '/audio-recordings/shared/'
-      preLoaderRoute: typeof LayoutAudioRecordingsSharedIndexRouteImport
+    '/_layout/audio-upload/': {
+      id: '/_layout/audio-upload/'
+      path: '/audio-upload'
+      fullPath: '/audio-upload/'
+      preLoaderRoute: typeof LayoutAudioUploadIndexRouteImport
       parentRoute: typeof LayoutRoute
     }
-    '/_layout/admin/user-management/': {
-      id: '/_layout/admin/user-management/'
-      path: '/admin/user-management'
-      fullPath: '/admin/user-management/'
-      preLoaderRoute: typeof LayoutAdminUserManagementIndexRouteImport
+    '/_layout/help/': {
+      id: '/_layout/help/'
+      path: '/help'
+      fullPath: '/help/'
+      preLoaderRoute: typeof LayoutHelpIndexRouteImport
       parentRoute: typeof LayoutRoute
     }
-    '/_layout/admin/deleted-jobs/': {
-      id: '/_layout/admin/deleted-jobs/'
-      path: '/admin/deleted-jobs'
-      fullPath: '/admin/deleted-jobs/'
-      preLoaderRoute: typeof LayoutAdminDeletedJobsIndexRouteImport
+    '/_layout/profile/': {
+      id: '/_layout/profile/'
+      path: '/profile'
+      fullPath: '/profile/'
+      preLoaderRoute: typeof LayoutProfileIndexRouteImport
       parentRoute: typeof LayoutRoute
     }
-    '/_layout/admin/announcements/': {
-      id: '/_layout/admin/announcements/'
-      path: '/admin/announcements'
-      fullPath: '/admin/announcements/'
-      preLoaderRoute: typeof LayoutAdminAnnouncementsIndexRouteImport
+    '/_layout/prompt-management/': {
+      id: '/_layout/prompt-management/'
+      path: '/prompt-management'
+      fullPath: '/prompt-management/'
+      preLoaderRoute: typeof LayoutPromptManagementIndexRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/simple-upload/': {
+      id: '/_layout/simple-upload/'
+      path: '/simple-upload'
+      fullPath: '/simple-upload/'
+      preLoaderRoute: typeof LayoutSimpleUploadIndexRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/suggest-template/': {
+      id: '/_layout/suggest-template/'
+      path: '/suggest-template'
+      fullPath: '/suggest-template/'
+      preLoaderRoute: typeof LayoutSuggestTemplateIndexRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/unauthorised/': {
+      id: '/_layout/unauthorised/'
+      path: '/unauthorised'
+      fullPath: '/unauthorised/'
+      preLoaderRoute: typeof LayoutUnauthorisedIndexRouteImport
       parentRoute: typeof LayoutRoute
     }
     '/_layout/admin/all-jobs/': {
@@ -450,11 +422,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LayoutAdminAllJobsIndexRouteImport
       parentRoute: typeof LayoutRoute
     }
+    '/_layout/admin/announcements/': {
+      id: '/_layout/admin/announcements/'
+      path: '/admin/announcements'
+      fullPath: '/admin/announcements/'
+      preLoaderRoute: typeof LayoutAdminAnnouncementsIndexRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/admin/deleted-jobs/': {
+      id: '/_layout/admin/deleted-jobs/'
+      path: '/admin/deleted-jobs'
+      fullPath: '/admin/deleted-jobs/'
+      preLoaderRoute: typeof LayoutAdminDeletedJobsIndexRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/admin/user-management/': {
+      id: '/_layout/admin/user-management/'
+      path: '/admin/user-management'
+      fullPath: '/admin/user-management/'
+      preLoaderRoute: typeof LayoutAdminUserManagementIndexRouteImport
+      parentRoute: typeof LayoutRoute
+    }
     '/_layout/admin/users/$userId': {
       id: '/_layout/admin/users/$userId'
       path: '/admin/users/$userId'
       fullPath: '/admin/users/$userId'
       preLoaderRoute: typeof LayoutAdminUsersUserIdRouteImport
+      parentRoute: typeof LayoutRoute
+    }
+    '/_layout/audio-recordings/shared/': {
+      id: '/_layout/audio-recordings/shared/'
+      path: '/audio-recordings/shared'
+      fullPath: '/audio-recordings/shared/'
+      preLoaderRoute: typeof LayoutAudioRecordingsSharedIndexRouteImport
       parentRoute: typeof LayoutRoute
     }
   }

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { AudioRecording } from "@/types/api";
 import {
@@ -29,10 +30,10 @@ export function useRecordingData(jobId: string) {
     error: errorRecording,
   } = useQuery({
     ...getAudioRecordingQuery(jobId),
-    enabled: !!jobId,
+    enabled: (query) => !!jobId && !query.state.data?.deleted,
     refetchInterval: (query) =>
-      query.state.data &&
-      ["uploaded", "transcribing", "transcribed", "analysing"].includes(
+      query.state.data && !query.state.data.deleted &&
+      ["queued", "uploaded", "transcribing", "transcribed", "analysing"].includes(
         query.state.data.status,
       )
         ? 5000
@@ -41,7 +42,11 @@ export function useRecordingData(jobId: string) {
 
   // Uploaded VTT is viewable before analysis; other files become available
   // when the worker has written their transcription.
-  const isVtt = (recording?.file_path ?? recording?.file_name ?? "")
+  const files: NonNullable<AudioRecording["documents"]> = recording?.documents ?? [];
+  const sources = files.filter((file) => file.status !== "removed");
+  const [selection, setSelectedSource] = useState("");
+  const selectedSource = files.length > 1 ? sources.find((file) => file.id === selection) : undefined;
+  const isVtt = files.length <= 1 && (recording?.file_path ?? recording?.file_name ?? "")
     .split("?", 1)[0]
     .toLowerCase()
     .endsWith(".vtt");
@@ -55,15 +60,16 @@ export function useRecordingData(jobId: string) {
   } = useQuery({
     ...getAudioTranscriptionQuery(jobId, recording ? {
       revision: recording.transcription_revision,
+      ...(selectedSource && { documentId: selectedSource.id }),
       status: recording.status,
     } : undefined),
     enabled:
-      !!recording &&
-      (isVtt ||
+      !!recording && !recording.deleted &&
+      (selectedSource ? selectedSource.status === "processed" : isVtt ||
         ["transcribed", "analysing", "completed"].includes(recording.status)),
     refetchInterval:
-      recording &&
-      ["uploaded", "transcribing", "transcribed", "analysing"].includes(
+      recording && !recording.deleted &&
+      ["queued", "uploaded", "transcribing", "transcribed", "analysing"].includes(
         recording.status,
       )
         ? 5000
@@ -117,6 +123,10 @@ export function useRecordingData(jobId: string) {
   };
 
   return {
+    sources,
+    isVtt,
+    selectedSource,
+    setSelectedSource,
     // Core data
     recording: recording as ExtendedAudioRecording | undefined,
     transcriptionText,

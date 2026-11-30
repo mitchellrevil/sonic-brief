@@ -1,4 +1,4 @@
-from agent.activation import should_use_template_agent_workflow
+from analysis.structured_review import should_use_template_agent_workflow
 
 
 def test_structured_review_explicitly_enables_agent_workflow():

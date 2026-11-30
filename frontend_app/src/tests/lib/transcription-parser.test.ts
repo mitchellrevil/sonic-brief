@@ -2,6 +2,57 @@ import { describe, expect, test } from "vitest";
 import { parseTranscription } from "@/lib/transcription-parser";
 
 describe("parseTranscription", () => {
+  test("retains timed segment ends and overlapping turns without showing timing metadata as speech", () => {
+    const parsed = parseTranscription(
+      [
+        "--- Speaker 1 @ 00:00:01.000 ---",
+        "  [00:00:01.000] The building [End: 00:00:02.500] [Confidence: 0.72]",
+        "--- Speaker 2 @ 00:00:02.000 ---",
+        "  [00:00:02.000] Yes. [End: 00:00:02.700]",
+        "--- Speaker 1 @ 00:00:02.600 ---",
+        "  [00:00:02.600] is safe. [End: 00:00:04.000]",
+      ].join("\n"),
+    );
+    expect(
+      parsed.segments.map(({ text, speakerId, startTime, endTime }) => [
+        text,
+        speakerId,
+        startTime,
+        endTime,
+      ]),
+    ).toEqual([
+      ["The building", "1", 1, 2.5],
+      ["Yes.", "2", 2, 2.7],
+      ["is safe.", "1", 2.6, 4],
+    ]);
+    expect(parsed.segments[0].confidence).toBe(0.72);
+    expect(parsed.totalDuration).toBe(4);
+  });
+
+  test("retains timing on transcripts without speaker headers", () => {
+    const parsed = parseTranscription(
+      "[00:00:01.000] Hello there. [End: 00:00:03.000]",
+    );
+    expect(parsed.segments[0]).toMatchObject({
+      text: "Hello there.",
+      startTime: 1,
+      endTime: 3,
+    });
+    expect(parsed.totalDuration).toBe(3);
+  });
+
+  test("continues to parse old transcripts without end times", () => {
+    const parsed = parseTranscription(
+      "--- Speaker 1 @ 00:00:01.000 ---\n  [00:00:01.000] Hello there.",
+    );
+    expect(parsed.segments[0]).toMatchObject({
+      text: "Hello there.",
+      startTime: 1,
+      endTime: 1,
+    });
+    expect(parsed.totalDuration).toBe(1);
+  });
+
   test("retains speaker names from WebVTT voice annotations with classes", () => {
     const parsed = parseTranscription(
       "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v.meeting.speaker Alex>Hello</v>",

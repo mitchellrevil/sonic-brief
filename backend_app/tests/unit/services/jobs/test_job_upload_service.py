@@ -1,6 +1,5 @@
 import asyncio
 import os
-import wave
 from io import BytesIO
 from unittest.mock import AsyncMock
 
@@ -12,18 +11,8 @@ from app.services.jobs.job_upload_service import JobUploadService
 from app.utils.file_utils import FileUtils
 
 
-def _upload(filename: str = "recording.txt", content: bytes = b"hello") -> UploadFile:
+def _upload(filename: str = "recording.wav", content: bytes = b"RIFF" + b"\x00" * 128) -> UploadFile:
     return UploadFile(filename=filename, file=BytesIO(content))
-
-
-def _wav_content() -> bytes:
-    buffer = BytesIO()
-    with wave.open(buffer, "wb") as output:
-        output.setnchannels(1)
-        output.setsampwidth(2)
-        output.setframerate(8000)
-        output.writeframes(bytes(2))
-    return buffer.getvalue()
 
 
 @pytest.fixture
@@ -64,7 +53,7 @@ async def test_create_job_from_upload_saves_file_creates_job_and_tracks_analytic
         nonlocal captured_path
         captured_path = file_path
         assert os.path.exists(file_path)
-        assert original_filename == "recording.txt"
+        assert original_filename == "recording.wav"
         assert owner_user == current_user
         assert metadata["prompt_category_id"] == "cat-1"
         assert metadata["pre_session_form_data"] == {"client": "web"}
@@ -96,7 +85,7 @@ async def test_create_job_from_upload_saves_file_creates_job_and_tracks_analytic
     assert kwargs["job_id"] == "job-123"
     assert kwargs["user_id"] == current_user["id"]
     assert kwargs["event_type"] == "job_created"
-    assert kwargs["metadata"]["file_name"] == "recording.txt"
+    assert kwargs["metadata"]["file_name"] == "recording.wav"
     assert kwargs["metadata"]["prompt_category_id"] == "cat-1"
 
 
@@ -242,7 +231,7 @@ async def test_create_job_from_upload_contains_traversal_filename_within_temp_di
     service = JobUploadService(job_service, analytics_service, prompt_catalog)
 
     await service.create_job_from_upload(
-        file=_upload(filename="..\\..\\payload.wav", content=_wav_content()),
+        file=_upload(filename="..\\..\\payload.wav"),
         current_user=current_user,
     )
 

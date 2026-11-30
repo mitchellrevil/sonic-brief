@@ -21,13 +21,6 @@ export type {
   SystemAnalytics,
   UserMinuteRecord,
   UserMinutesResponse,
-  AdminSessionRecord,
-  SessionRecord,
-  AdminSessionsResponse,
-  ActiveUsersResponse,
-  UserSessionDurationResponse,
-  AnalyticsEventRequest,
-  AnalyticsEventResponse,
 } from "./analytics";
 
 // Audio recordings types
@@ -35,6 +28,7 @@ export type {
   AnalysisAttempt,
   JobStatus,
   AudioRecording,
+  RecordingListItem,
   TeamsJobSource,
   UploadResponse,
   JobDeleteResponse,

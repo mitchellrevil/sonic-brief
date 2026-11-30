@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RecordingDetailsPage } from '@/features/recordings/ui/RecordingDetails/RecordingDetailsPage';
 
 // Storage key constant (matching implementation - user-scoped and recording-scoped)
-const getStorageKey = (userId: string, recordingId: string) => `community-brief:${userId}:transcription-popover-dismissed:${recordingId}`;
+const getStorageKey = (userId: string, recordingId: string) => `sonic-brief:${userId}:transcription-popover-dismissed:${recordingId}`;
 
 // Mock the hooks and dependencies
 const mockRecordingData: { recording: Record<string, any>; [key: string]: any } = {
@@ -61,7 +61,7 @@ vi.mock('@/features/recordings/ui/RecordingDetails/hooks/useRecordingActions', (
 
 // Mock job status stream with callback capture
 let capturedOnStatusChange: ((job: any) => void) | undefined;
-vi.mock('@/hooks/useJobStatusStream', () => ({
+vi.mock('@/features/recordings/hooks/useJobStatusStream', () => ({
   useJobStatusStream: (
     _jobId: string | null | undefined,
     _enabledStatuses: Array<string>,

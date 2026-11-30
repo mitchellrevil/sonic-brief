@@ -1,4 +1,5 @@
 """Small logging helpers for the Azure Function worker."""
+
 from __future__ import annotations
 
 import json
@@ -40,16 +41,34 @@ class AppLogger:
         stack_info = fields.pop("stack_info", False)
         message_fields = {"source": self._source, **fields}
         active_function_name = _active_function_name.get()
+        from core.telemetry import (
+            enabled,
+            approved_attributes,
+            capture_exception,
+            safe_log,
+        )
+
+        # SDK owns application logs; host owns invocation logs. Local runs keep
+        # the existing console/Functions handlers when diagnostic export is off.
         logger = (
-            logging.getLogger()
+            logging.getLogger("sonic.diagnostics")
+            if enabled("SONIC_DIAGNOSTICS_ENABLED")
+            else logging.getLogger()
             if active_function_name
             else self._logger
         )
+        if enabled("SONIC_DIAGNOSTICS_ENABLED"):
+            exception = sys.exc_info()[1] if exc_info else None
+            if exception:
+                capture_exception(exception, **approved_attributes(fields))
+            safe_log(logger, level, event, approved_attributes(fields))
+            return
         logger.log(
             level,
             _format_event(event, message_fields),
             exc_info=exc_info,
             stack_info=stack_info,
+            extra=approved_attributes(fields),
         )
 
 
@@ -66,12 +85,18 @@ def setup_logging(level: str = "INFO", format_json: bool = False) -> None:
     root_logger.setLevel(log_level)
     for handler in root_logger.handlers:
         handler.setLevel(log_level)
+        from core.telemetry import enabled, RedactedConsoleFilter
+
+        if enabled("SONIC_ADOPTION_ENABLED") or enabled("SONIC_DIAGNOSTICS_ENABLED"):
+            handler.addFilter(RedactedConsoleFilter())
 
     for noisy_logger in (
         "azure",
         "azure.core.pipeline.policies.http_logging_policy",
         "azure.storage.blob",
         "urllib3",
+        "httpx",
+        "httpcore",
     ):
         logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 

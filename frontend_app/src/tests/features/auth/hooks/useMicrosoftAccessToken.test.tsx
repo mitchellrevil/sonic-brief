@@ -4,8 +4,8 @@ import {
 } from "@azure/msal-browser";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useMicrosoftGraphToken } from "@/features/auth/hooks/useMicrosoftAccessToken";
-import { teamsGraphScopes } from "@/features/auth/config/msal";
+import { useMicrosoftGraphToken } from "@/shared/session/hooks/useMicrosoftAccessToken";
+import { teamsGraphScopes } from "@/shared/session/config/msal";
 
 const mocks = vi.hoisted(() => {
   const acquireTokenSilent = vi.fn();
@@ -29,7 +29,7 @@ vi.mock("@azure/msal-react", () => ({
   }),
 }));
 
-vi.mock("@/features/auth/hooks/useAuthSession", () => ({
+vi.mock("@/shared/session/hooks/useAuthSession", () => ({
   useAuthSession: () => mocks.auth,
 }));
 

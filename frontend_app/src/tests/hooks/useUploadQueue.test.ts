@@ -10,18 +10,19 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { useUploadQueue } from '@/hooks/useUploadQueue';
+import { useUploadQueue } from '@/features/uploads/hooks/useUploadQueue';
 import * as syncService from '@/features/recordings/data/sync-service';
 import * as pwaQueue from '@/lib/pwa-queue';
 import * as syncCoordinator from '@/lib/sync-coordinator';
 
 // Mock dependencies
 vi.mock('@/lib/pwa-queue', () => ({
+  retryFailedRecordings: vi.fn().mockResolvedValue(undefined),
   getQueueStats: vi.fn().mockResolvedValue({ pending: 0, failed: 0, retryable: 0, totalSize: 0 }),
-  getQueuedCount: vi.fn().mockResolvedValue(0),
+  getRetainedRecordingCount: vi.fn().mockResolvedValue(0),
 }));
 
-vi.mock('@/lib/sync-service', () => ({
+vi.mock('@/features/recordings/data/sync-service', () => ({
   isSyncNeeded: vi.fn().mockResolvedValue(false),
   startSync: vi.fn().mockResolvedValue({ success: 0, failed: 0, total: 0, errors: [] }),
 }));
@@ -124,28 +125,28 @@ describe('Upload Queue Visibility-Aware Polling', () => {
     renderHook(() => useUploadQueue());
 
     // Initial call
-    expect(pwaQueue.getQueuedCount).toHaveBeenCalledTimes(1);
+    expect(pwaQueue.getRetainedRecordingCount).toHaveBeenCalledTimes(1);
 
     // Advance to first polling interval (30s)
     await act(async () => {
       vi.advanceTimersByTime(30000);
     });
 
-    expect(pwaQueue.getQueuedCount).toHaveBeenCalledTimes(2);
+    expect(pwaQueue.getRetainedRecordingCount).toHaveBeenCalledTimes(2);
 
     // Advance to second polling interval
     await act(async () => {
       vi.advanceTimersByTime(30000);
     });
 
-    expect(pwaQueue.getQueuedCount).toHaveBeenCalledTimes(3);
+    expect(pwaQueue.getRetainedRecordingCount).toHaveBeenCalledTimes(3);
   });
 
   it('should not poll when tab is hidden', async () => {
     renderHook(() => useUploadQueue());
 
     // Initial call when visible
-    expect(pwaQueue.getQueuedCount).toHaveBeenCalledTimes(1);
+    expect(pwaQueue.getRetainedRecordingCount).toHaveBeenCalledTimes(1);
 
     // Hide the tab
     await act(async () => {
@@ -158,14 +159,14 @@ describe('Upload Queue Visibility-Aware Polling', () => {
     });
 
     // Should still only have the initial call - no new polls while hidden
-    expect(pwaQueue.getQueuedCount).toHaveBeenCalledTimes(1);
+    expect(pwaQueue.getRetainedRecordingCount).toHaveBeenCalledTimes(1);
   });
 
   it('should resume polling when tab becomes visible again', async () => {
     renderHook(() => useUploadQueue());
 
     // Initial call
-    expect(pwaQueue.getQueuedCount).toHaveBeenCalledTimes(1);
+    expect(pwaQueue.getRetainedRecordingCount).toHaveBeenCalledTimes(1);
 
     // Hide the tab
     await act(async () => {
@@ -177,7 +178,7 @@ describe('Upload Queue Visibility-Aware Polling', () => {
       vi.advanceTimersByTime(60000);
     });
 
-    expect(pwaQueue.getQueuedCount).toHaveBeenCalledTimes(1);
+    expect(pwaQueue.getRetainedRecordingCount).toHaveBeenCalledTimes(1);
 
     // Show the tab again - should trigger immediate refresh
     await act(async () => {
@@ -187,14 +188,14 @@ describe('Upload Queue Visibility-Aware Polling', () => {
     });
 
     // Should have refreshed when becoming visible (2 calls total)
-    expect(pwaQueue.getQueuedCount).toHaveBeenCalledTimes(2);
+    expect(pwaQueue.getRetainedRecordingCount).toHaveBeenCalledTimes(2);
 
     // And polling should resume after interval
     await act(async () => {
       vi.advanceTimersByTime(30000);
     });
 
-    expect(pwaQueue.getQueuedCount).toHaveBeenCalledTimes(3);
+    expect(pwaQueue.getRetainedRecordingCount).toHaveBeenCalledTimes(3);
   });
 
   it('should expose refreshQueue function for event-driven updates', () => {
@@ -206,7 +207,7 @@ describe('Upload Queue Visibility-Aware Polling', () => {
 
   it('should update state when refreshQueue is called', async () => {
     // Mock different values
-    vi.mocked(pwaQueue.getQueuedCount).mockResolvedValue(5);
+    vi.mocked(pwaQueue.getRetainedRecordingCount).mockResolvedValue(5);
     vi.mocked(pwaQueue.getQueueStats).mockResolvedValue({ pending: 3, failed: 2, retryable: 1, totalSize: 1000 });
 
     const { result } = renderHook(() => useUploadQueue());

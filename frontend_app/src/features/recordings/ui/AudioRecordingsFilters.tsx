@@ -98,7 +98,7 @@ export function AudioRecordingsFilters({
                 </div>
               </SelectTrigger>
               <SelectContent>
-                {statusEnum.options.map((s) => (
+                {statusEnum.options.filter((s) => s !== "uploaded").map((s) => (
                   <SelectItem key={s} value={s}>
                     <div className="flex items-center gap-2">
                       {s !== "all" && (
@@ -183,7 +183,7 @@ export function AudioRecordingsFilters({
                       sourceFilters.onFilesChange(checked === true)
                     }
                   />
-                  Community Brief files
+                  Sonic files
                 </label>
                 <label className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
                   <Checkbox

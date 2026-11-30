@@ -34,6 +34,7 @@ def mock_job_service():
     """Create a mock JobService."""
     service = AsyncMock()
     service.enrich_job_file_urls = AsyncMock(side_effect=lambda job: job)
+    service.enrich_jobs_file_urls = AsyncMock(side_effect=lambda jobs: jobs)
     return service
 
 
@@ -43,18 +44,28 @@ def mock_job_repository():
     repository = AsyncMock()
     repository.get_by_id = AsyncMock(return_value=None)
     repository.replace = AsyncMock()
+    repository.replace_if_unchanged = AsyncMock(return_value=True)
     repository.delete = AsyncMock()
     repository.query = AsyncMock()
     return repository
 
 
 @pytest.fixture
-def job_management_service(mock_cosmos, mock_job_service, mock_job_repository):
+def mock_storage_service():
+    service = AsyncMock()
+    service.delete_blob = AsyncMock()
+    return service
+
+@pytest.fixture
+def job_management_service(
+    mock_cosmos, mock_job_service, mock_job_repository, mock_storage_service
+):
     """Create a JobManagementService with mocked dependencies."""
     from app.services.jobs.job_management_service import JobManagementService
     return JobManagementService(
         job_service=mock_job_service,
         job_repository=mock_job_repository,
+        storage_service=mock_storage_service,
     )
 
 
@@ -69,6 +80,7 @@ def create_job(
         "id": job_id,
         "user_id": user_id,
         "type": "job",
+        "_etag": "job-version-1",
         "status": "completed",
         "file_name": "test.wav",
         "created_at": datetime.now(UTC).isoformat(),
@@ -102,7 +114,12 @@ class TestSoftDeleteJob:
         
         assert result["status"] == "success"
         assert "deleted_at" in result
-        mock_job_repository.replace.assert_called_once()
+        mock_job_repository.replace_if_unchanged.assert_awaited_once()
+        args = mock_job_repository.replace_if_unchanged.call_args
+        assert args.args[0] == "job-123"
+        assert args.args[1]["deleted"] is True
+        assert args.kwargs == {"expected_etag": "job-version-1"}
+        mock_job_repository.replace.assert_not_awaited()
     
     @pytest.mark.asyncio
     async def test_returns_error_when_job_not_found(self, job_management_service, mock_job_repository):
@@ -169,7 +186,7 @@ class TestRestoreJob:
     """Tests for restore job functionality."""
     
     @pytest.mark.asyncio
-    async def test_restores_job_successfully(self, job_management_service, mock_job_repository):
+    async def test_restores_job_successfully(self, job_management_service, mock_job_repository, mock_job_service):
         """Given deleted job, when restoring, then succeeds."""
         job = create_job(deleted=True)
         mock_job_repository.get_by_id.return_value = job
@@ -182,6 +199,11 @@ class TestRestoreJob:
         
         assert result["status"] == "success"
         assert "restored_at" in result
+        saved = mock_job_repository.replace_if_unchanged.call_args.args[1]
+        assert result["restored_at"] == saved["restored_at"]
+        assert saved["deleted"] is False
+        assert mock_job_repository.replace_if_unchanged.call_args.kwargs == {"expected_etag": "job-version-1"}
+        mock_job_service.command_publisher.publish.assert_not_awaited()
     
     @pytest.mark.asyncio
     async def test_returns_error_when_not_deleted(self, job_management_service, mock_job_repository):

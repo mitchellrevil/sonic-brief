@@ -101,8 +101,22 @@ export function validateFormDefinition(
       else names.add(name);
       if (!formFieldTypes.includes(field.type))
         report(fieldIndex, "type", "Choose a supported answer type.");
+      if (
+        (field.transcription_hint !== undefined &&
+          typeof field.transcription_hint !== "boolean") ||
+        (field.transcription_hint === true &&
+          field.type !== "text" &&
+          field.type !== "textarea")
+      )
+        report(
+          fieldIndex,
+          "type",
+          "Transcription hints require a short or long answer.",
+        );
       if (field.type === "select") {
-        const options = normalizeOptions(field.options).map(option => option.trim());
+        const options = normalizeOptions(field.options).map((option) =>
+          option.trim(),
+        );
         if (
           !options.length ||
           options.some((option) => !option.trim()) ||

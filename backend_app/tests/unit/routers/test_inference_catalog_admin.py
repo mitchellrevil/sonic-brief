@@ -120,7 +120,7 @@ def test_cors_allows_catalogue_concurrency_headers(monkeypatch):
     from app.main import configure_cors
 
     app = FastAPI()
-    configure_cors(app, SimpleNamespace(cors_origins_list=["https://community.example"]))
+    configure_cors(app, SimpleNamespace(cors_origins_list=["https://sonic.example"]))
     middleware = next(
         item for item in app.user_middleware if item.cls.__name__ == "CORSMiddleware"
     )

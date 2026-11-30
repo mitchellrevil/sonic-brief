@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from .routes.admin_announcements import router as admin_announcements_router
 from .routes.admin_jobs import router as admin_jobs_router
 from .routes.analytics import router as analytics_router
+from .routes.activity import router as activity_router
 from .routes.announcements import router as announcements_router
 from .routes.auth import router as auth_router
 from .routes.business_units import router as business_units_router
@@ -30,6 +31,7 @@ router.include_router(inference_catalog_router)
 router.include_router(uploads_router)
 router.include_router(streaming_router)
 router.include_router(analytics_router)
+router.include_router(activity_router)
 router.include_router(announcements_router)
 router.include_router(admin_jobs_router)
 router.include_router(admin_announcements_router)

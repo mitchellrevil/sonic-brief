@@ -24,10 +24,12 @@ except ImportError:
 
 
 class FileUtils:
+    MAX_UPLOAD_BYTES = 1024**3
     AUDIO_EXTENSIONS = {
         "wav": "audio/wav",
         "mp3": "audio/mpeg",
         "m4a": "audio/mp4",
+        "mp4": "video/mp4",
         "aac": "audio/aac",
         "ogg": "audio/ogg",
         "flac": "audio/flac",
@@ -266,6 +268,7 @@ class FileUtils:
             "wav": lambda data: data.startswith(b"RIFF"),
             "mp3": lambda data: data.startswith(b"ID3") or (len(data) > 1 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0),
             "m4a": lambda data: b"ftyp" in data[:32],
+            "mp4": lambda data: data[4:8] == b"ftyp",
             "aac": lambda data: len(data) > 1 and data[0] == 0xFF and (data[1] & 0xF6) == 0xF0,
             "ogg": lambda data: data.startswith(b"OggS"),
             "flac": lambda data: data.startswith(b"fLaC"),

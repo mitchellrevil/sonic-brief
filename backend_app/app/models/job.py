@@ -25,7 +25,7 @@ class Job(BaseModel):
     displayname: str
     file_name: str
     file_path: str
-    status: str = "uploaded"
+    status: str = "queued"
     source: Optional[TeamsJobSource] = None
     teams_event_id: Optional[str] = None
     

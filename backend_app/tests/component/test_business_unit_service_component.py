@@ -288,17 +288,17 @@ class TestGetBusinessUnitStats:
         async def mock_auth_query(*args, **kwargs):
             query = kwargs.get("query", args[0] if args else "")
             if "Editor" in query:
-                yield {"count": 2}
+                yield 2
             else:
-                yield {"count": 5}
+                yield 5
         
         # Mock category/subcategory count queries
         async def mock_prompts_query(*args, **kwargs):
             query = kwargs.get("query", args[0] if args else "")
             if "prompt_category" in query:
-                yield {"count": 3}
+                yield 3
             elif "prompt_subcategory" in query and "prompts" not in query:
-                yield {"count": 4}
+                yield 4
             else:
                 yield {"prompts": {"p1": "v1", "p2": "v2"}}
         

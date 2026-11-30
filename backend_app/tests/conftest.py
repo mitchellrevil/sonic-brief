@@ -271,7 +271,7 @@ def mock_config():
     config = MagicMock()
     config.environment = "test"
     config.debug = True
-    config.app_name = "Community Brief Test"
+    config.app_name = "Sonic Brief Test"
     config.app_version = "1.0.0-test"
     
     # Cosmos settings
@@ -284,7 +284,7 @@ def mock_config():
         "jobs": "test_jobs",
         "prompts": "test_prompts",
         "analytics": "test_analytics",
-        "user_sessions": "test_user_sessions",
+        "activity": "test_activity",
         "audit_logs": "test_audit_logs",
     }
     

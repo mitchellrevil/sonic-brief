@@ -52,8 +52,7 @@ class AppConfig:
             self.cosmos_database: str = os.getenv("AZURE_COSMOS_DB", "VoiceDB")
             self.cosmos_jobs_container: str = f"{prefix}jobs"
             self.cosmos_prompts_container: str = f"{prefix}prompts"            # Supported Audio Extensions List
-            # Sessions container (prefix + 'user_sessions' to match existing default)
-            self.cosmos_sessions_container: str = f"{prefix}user_sessions"
+            self.cosmos_prefix = prefix
             
             # Analysis provider configuration
             allowed_providers = {"responses", "chat_completions"}
@@ -133,10 +132,6 @@ class AppConfig:
                     _connection_string_value("AzureWebJobsStorage", "AccountKey")
                     or _connection_string_value("audio", "AccountKey")
                 )
-            self.blob_trigger_lookup_retries: int = int(os.getenv("BLOB_TRIGGER_LOOKUP_RETRIES", "6"))
-            self.blob_trigger_lookup_delay_seconds: float = float(
-                os.getenv("BLOB_TRIGGER_LOOKUP_DELAY_SECONDS", "2.0")
-            )
 
             # Speech settings
             self.speech_max_speakers: int = int(os.getenv("AZURE_SPEECH_MAX_SPEAKERS", "10"))
@@ -149,6 +144,7 @@ class AppConfig:
             
             # Fast Transcription API settings
             self.enable_fast_transcription: bool = os.getenv("ENABLE_FAST_TRANSCRIPTION", "true").lower() == "true"
+            self.enable_mai_transcribe_2: bool = os.getenv("ENABLE_MAI_TRANSCRIBE_2", "false").strip().lower() == "true"
             self.fast_transcription_duration_threshold_minutes: int = int(os.getenv("FAST_TRANSCRIPTION_THRESHOLD_MINUTES", "120"))
             self.fast_transcription_max_attempts: int = int(
                 os.getenv("FAST_TRANSCRIPTION_MAX_ATTEMPTS", "3")
@@ -175,6 +171,14 @@ class AppConfig:
 
             self.speech_candidate_locales: str = os.getenv(
                 "AZURE_SPEECH_CANDIDATE_LOCALES"
+            )
+
+            # Orchestration pipeline settings
+            self.pipeline_max_active_sources: int = max(
+                1, int(os.getenv("PIPELINE_MAX_ACTIVE_SOURCES", "2"))
+            )
+            self.pipeline_max_active_summaries: int = max(
+                1, int(os.getenv("PIPELINE_MAX_ACTIVE_SUMMARIES", "2"))
             )
 
             _logger().debug("config.initialization_completed")

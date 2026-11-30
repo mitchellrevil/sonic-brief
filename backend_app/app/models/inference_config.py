@@ -2,7 +2,7 @@
 Inference configuration constants for analysis operations.
 
 This module defines supported models, providers, and their capabilities
-for AI-powered analysis of transcripts within the Community Brief system.
+for AI-powered analysis of transcripts within the Sonic Brief system.
 """
 
 from copy import deepcopy

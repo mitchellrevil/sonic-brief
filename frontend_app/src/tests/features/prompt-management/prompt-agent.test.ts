@@ -53,7 +53,6 @@ describe("streamTemplateAgentResponse", () => {
       id: "tool-1",
       value: {
         accepted: true,
-        function_call_id: "tool-1",
       },
     });
     expect(JSON.stringify(body)).not.toContain("function_approvals");

@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import {
   Select,
   SelectContent,
@@ -15,9 +16,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { changeUserPassword, updateUserPermission } from "@/features/users/data/api";
+import {
+  changeUserPassword,
+  resetEditorUsageAgreement,
+  updateUserPermission,
+} from "@/features/users/data/api";
 import { usersKeys } from "@/features/users/data/keys";
-import { PermissionLevel } from "@/types/permissions";
+import { formatDate } from "@/lib/date-utils";
+import { PermissionLevel, hasPermissionLevel } from "@/types/permissions";
 
 interface SecurityTabProps {
   user: User;
@@ -37,6 +43,24 @@ export function SecurityTab({ user }: SecurityTabProps) {
     onError: (error: Error) => {
       toast.error(`Failed to update permission: ${error.message}`);
       setPermission(user.permission); // Reset on error
+    },
+  });
+
+  const agreementMutation = useMutation({
+    mutationFn: () => resetEditorUsageAgreement(user.id),
+    onSuccess: async (agreement) => {
+      queryClient.setQueryData(usersKeys.user(user.id), {
+        ...user,
+        ...agreement,
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: usersKeys.root() }),
+        queryClient.invalidateQueries({ queryKey: usersKeys.all() }),
+      ]);
+      toast.success("Editor Usage Agreement reset. The user will be asked to accept it again.");
+    },
+    onError: (error: Error) => {
+      toast.error(`Failed to reset Editor Usage Agreement: ${error.message}`);
     },
   });
 
@@ -63,6 +87,12 @@ export function SecurityTab({ user }: SecurityTabProps) {
       passwordMutation.mutate(password);
     }
   };
+
+  const agreementAccepted = user.editor_usage_agreement_accepted === true;
+  const agreementRequired = hasPermissionLevel(
+    user.permission,
+    PermissionLevel.EDITOR,
+  );
 
   return (
     <div className="grid gap-4 md:grid-cols-2">
@@ -108,6 +138,54 @@ export function SecurityTab({ user }: SecurityTabProps) {
               <p><strong>Editor:</strong> Can manage content within assigned business units.</p>
               <p><strong>User:</strong> Read-only access to assigned content.</p>
             </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Editor Usage Agreement</CardTitle>
+            <CardDescription>
+              Reset the user's acknowledgment so they must accept the agreement
+              again.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-medium">Status:</span>
+                <Badge
+                  variant="outline"
+                  className={
+                    agreementAccepted
+                      ? "border-green-300 bg-green-50 text-green-800 dark:border-green-800 dark:bg-green-950/40 dark:text-green-200"
+                      : agreementRequired
+                        ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                        : "text-muted-foreground"
+                  }
+                >
+                  {agreementAccepted
+                    ? "Accepted"
+                    : agreementRequired
+                      ? "Not accepted"
+                      : "Not required"}
+                </Badge>
+              </div>
+              {agreementAccepted && user.editor_usage_agreement_accepted_at ? (
+                <span className="text-sm text-muted-foreground">
+                  Accepted on {formatDate(user.editor_usage_agreement_accepted_at)}
+                </span>
+              ) : null}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!agreementAccepted || agreementMutation.isPending}
+              onClick={() => agreementMutation.mutate()}
+            >
+              {agreementMutation.isPending
+                ? "Resetting..."
+                : "Reset agreement"}
+            </Button>
           </CardContent>
         </Card>
 

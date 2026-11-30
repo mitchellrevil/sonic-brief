@@ -10,6 +10,7 @@ from azure.core.exceptions import AzureError
 
 from ...core.errors.domain import ApplicationError, ErrorCode
 from ...core.logging import get_logger
+from ...core.telemetry import emit_feature, trace_metadata
 from ...repositories.reprocess_operations import ReprocessOperationRepository
 from .reprocess_queue import ReprocessCommandPublisher, ReprocessQueueError
 
@@ -119,6 +120,7 @@ class JobReprocessService:
             )
             operation = {**operation, "status": "queued"}
 
+        emit_feature("reprocessing", "succeeded", user_id=user_id, job_id=job_id, operation_id=operation_id, milestone="queued", initiator="user")
         return self.operation_result(operation)
 
     async def get_operation(self, operation_id: str) -> Optional[Dict[str, Any]]:
@@ -191,7 +193,7 @@ class JobReprocessService:
         return str(
             uuid.uuid5(
                 uuid.NAMESPACE_URL,
-                f"community-brief:reprocess:{job_id}:{user_id}:{idempotency_key}",
+                f"sonic-brief:reprocess:{job_id}:{user_id}:{idempotency_key}",
             )
         )
 
@@ -218,6 +220,8 @@ class JobReprocessService:
             user_email = current_user.get("email")
 
         payload["user_id"] = user_id
+        payload["telemetry_context"] = trace_metadata()
+        payload["initiator"] = "user"
         if user_email:
             payload["user_email"] = user_email
         payload["displayname"] = job.get("displayname") or job.get("file_name")

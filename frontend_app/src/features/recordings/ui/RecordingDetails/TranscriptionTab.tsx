@@ -15,6 +15,7 @@ interface TranscriptionTabProps {
   canEdit: boolean;
   onReprocess?: () => void;
   onSegmentClick?: (segment: TranscriptionSegment) => void;
+  onDownloadSource?: () => void;
   onDownload: (url: string, fileName: string) => void;
   compact: boolean;
   isMobile: boolean;
@@ -38,6 +39,7 @@ export function TranscriptionTab({
   onReprocess,
   onSegmentClick,
   onDownload,
+  onDownloadSource,
   compact,
   isMobile,
   isTinyScreen,
@@ -91,9 +93,9 @@ export function TranscriptionTab({
           onReprocessAnalysis={onReprocess}
           compact={compact}
         />
-        {transcriptionFilePath && !isMobile && (
+        {(transcriptionFilePath || onDownloadSource) && !isMobile && (
           <Button
-            onClick={() => onDownload(transcriptionFilePath, 'Transcription')}
+            onClick={onDownloadSource ?? (() => transcriptionFilePath && onDownload(transcriptionFilePath, 'Transcription'))}
             variant="outline"
             className="w-full transition-all duration-200 hover:scale-105"
           >

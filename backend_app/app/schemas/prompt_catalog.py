@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from ..models.inference_config import ReasoningLevel, VerbosityLevel
 from ..models.prompt_visibility import DEFAULT_PROMPT_VISIBILITY, normalize_prompt_visibility
 from ..utils.input_validation import InputValidator
+from ..utils.transcription_hints import normalize_transcription_phrases
 
 
 MAX_PROMPT_CONTENT_CHARS = 25_000
@@ -93,6 +94,7 @@ class PromptMetadata(BaseModel):
 
 
 class PromptTemplateFields(BaseModel):
+    transcription_phrases: List[str] = Field(default_factory=list, max_length=100)
     name: str
     prompts: Dict[str, str]
     pre_session_talking_points: List[Dict[str, Any]] = Field(default_factory=list)
@@ -112,6 +114,10 @@ class PromptTemplateFields(BaseModel):
 
     _name = field_validator("name")(_validated_name)
     _prompts = field_validator("prompts")(_validated_prompts)
+
+    _transcription_phrases = field_validator("transcription_phrases")(
+        normalize_transcription_phrases
+    )
 
     @field_validator("visibility")
     @classmethod
@@ -154,6 +160,7 @@ class PromptTemplateCreate(PromptTemplateFields):
 
 
 class PromptTemplatePatch(BaseModel):
+    transcription_phrases: Optional[List[str]] = Field(None, max_length=100)
     name: Optional[str] = None
     folder_id: Optional[str] = None
     prompts: Optional[Dict[str, str]] = None
@@ -182,6 +189,7 @@ class PromptTemplatePatch(BaseModel):
         "visibility",
         "speaker_identification_enabled",
         "recording_disclaimer_enabled",
+        "transcription_phrases",
         mode="before",
     )
     @classmethod
@@ -189,6 +197,10 @@ class PromptTemplatePatch(BaseModel):
         if value is None:
             raise ValueError("Field cannot be null")
         return value
+
+    _transcription_phrases = field_validator("transcription_phrases")(
+        normalize_transcription_phrases
+    )
 
     _name = field_validator("name")(_validated_name)
     _folder_id = field_validator("folder_id")(_validated_id)

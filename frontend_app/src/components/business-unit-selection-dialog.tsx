@@ -218,7 +218,7 @@ export function BusinessUnitSelectionDialog({
       <Dialog open={open} onOpenChange={() => {}}>
         <DialogContent className="sm:max-w-md [&>button:last-child]:hidden">
           <DialogHeader>
-            <DialogTitle className="text-xl">Welcome to Community Brief!</DialogTitle>
+            <DialogTitle className="text-xl">Welcome to Sonic Brief!</DialogTitle>
             <DialogDescription className="text-base mt-2">
               Would you like a quick tour of the application? We'll guide you through
               each section of the app to help you get started.

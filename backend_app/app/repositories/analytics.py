@@ -204,7 +204,9 @@ class AnalyticsReadRepository:
             else:
                 query += " AND false"
 
-        return await self._collect_query(query=query, parameters=parameters)
+        # These reports consume the entire window. Larger transport pages reduce
+        # round trips without limiting the result count or changing API pagination.
+        return await self._collect_query(query=query, parameters=parameters, max_item_count=1000)
 
     async def list_prompt_usage_records(
         self,
@@ -277,85 +279,6 @@ class AnalyticsEventRepository:
         return await self.container.create_item(body=record)
 
 
-class AnalyticsSessionRepository:
-    """Cosmos reads for user session records used by analytics."""
-
-    def __init__(self, cosmos_service: CosmosService):
-        self.cosmos = cosmos_service
-
-    @property
-    def container(self):
-        return self.cosmos.get_container("user_sessions")
-
-    def is_available(self) -> bool:
-        return _container_is_available(self.cosmos, "user_sessions")
-
-    def query_items(
-        self,
-        *,
-        query: str,
-        parameters: Optional[List[Dict[str, Any]]] = None,
-    ):
-        return self.container.query_items(query=query, parameters=parameters)
-
-    async def read_item(self, *, item: str, partition_key: str) -> Dict[str, Any]:
-        return await self.container.read_item(item=item, partition_key=partition_key)
-
-    async def _collect_query(
-        self,
-        *,
-        query: str,
-        parameters: Optional[List[Dict[str, Any]]] = None,
-    ) -> List[Dict[str, Any]]:
-        iterator = self.query_items(query=query, parameters=parameters)
-        if isawaitable(iterator):
-            iterator = await iterator
-        return [item async for item in iterator]
-
-    async def list_user_sessions(self, user_id: str) -> List[Dict[str, Any]]:
-        params = [{"name": "@user_id", "value": user_id}]
-        query = "SELECT * FROM c WHERE c.type = 'session' AND c.user_id = @user_id"
-        return await self._collect_query(query=query, parameters=params)
-
-    async def list_user_sessions_by_user_id(self, user_id: str) -> List[Dict[str, Any]]:
-        params = [{"name": "@user_id", "value": user_id}]
-        query = "SELECT * FROM c WHERE c.user_id = @user_id"
-        return await self._collect_query(query=query, parameters=params)
-
-    async def get_session_by_partition(self, session_id: str, partition_key: str) -> Optional[Dict[str, Any]]:
-        try:
-            return await self.read_item(item=session_id, partition_key=partition_key)
-        except CosmosResourceNotFoundError:
-            return None
-
-    async def list_recent_sessions(
-        self,
-        *,
-        start_time_iso: str,
-        user_id: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
-        filters = [
-            "c.type = 'session'",
-            "(c.last_activity >= @start_time OR c.last_heartbeat >= @start_time OR c.created_at >= @start_time)",
-        ]
-        params = [{"name": "@start_time", "value": start_time_iso}]
-
-        if user_id:
-            filters.append("c.user_id = @user_id")
-            params.append({"name": "@user_id", "value": user_id})
-
-        query = f"SELECT * FROM c WHERE {' AND '.join(filters)}"
-        return await self._collect_query(query=query, parameters=params)
-
-    async def list_active_user_ids_since(self, cutoff_time_iso: str) -> List[str]:
-        query = (
-            "SELECT DISTINCT c.user_id FROM c WHERE "
-            "((IS_DEFINED(c.last_activity) AND c.last_activity >= @recent_cutoff) "
-            "OR (IS_DEFINED(c.last_heartbeat) AND c.last_heartbeat >= @recent_cutoff))"
-        )
-        parameters = [{"name": "@recent_cutoff", "value": cutoff_time_iso}]
-        items = await self._collect_query(query=query, parameters=parameters)
-        return [item["user_id"] for item in items if item.get("user_id")]
 
 
 class AnalyticsAuditRepository:
@@ -431,16 +354,22 @@ class AnalyticsPromptRepository:
         return self.container.query_items(query=query, parameters=parameters)
 
     async def get_category_names(self, category_ids: List[str]) -> Dict[str, str]:
+        """Resolve live and archived names without one round trip per category."""
         category_names: Dict[str, str] = {}
-        for category_id in [cat_id for cat_id in dict.fromkeys(category_ids) if cat_id]:
-            query = "SELECT c.id, c.name FROM c WHERE c.id = @cat_id"
-            parameters = [{"name": "@cat_id", "value": category_id}]
+        unique_ids = [category_id for category_id in dict.fromkeys(category_ids) if category_id]
+        # Bound query size for long historical windows, without truncating IDs.
+        for start in range(0, len(unique_ids), 100):
+            batch = unique_ids[start:start + 100]
+            parameters = [{"name": f"@id_{index}", "value": category_id}
+                          for index, category_id in enumerate(batch)]
+            placeholders = ", ".join(parameter["name"] for parameter in parameters)
+            query = f"SELECT c.id, c.name FROM c WHERE c.id IN ({placeholders})"
             iterator = self.query_items(query=query, parameters=parameters)
             if isawaitable(iterator):
                 iterator = await iterator
             async for item in iterator:
-                category_names[category_id] = item.get("name", category_id)
-                break
+                category_id = item["id"]
+                category_names.setdefault(category_id, item.get("name", category_id))
         return category_names
 
     async def list_category_ids_for_business_units(self, business_unit_ids: List[str]) -> List[str]:

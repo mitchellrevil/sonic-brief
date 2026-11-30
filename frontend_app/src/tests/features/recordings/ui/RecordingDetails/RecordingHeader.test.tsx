@@ -49,10 +49,10 @@ vi.mock("@/components/ui/status-badge", () => ({
   ),
 }));
 
-vi.mock("@/components/ui/editable-display-name", () => ({
-  EditableDisplayName: ({ job }: any) => (
+vi.mock("@/features/recordings/ui/RecordingNameEditor", () => ({
+  RecordingNameEditor: ({ job, displayName }: any) => (
     <span data-testid="editable-display-name">
-      {job.display_name || "Recording"}
+      {displayName || job.display_name || "Recording"}
     </span>
   ),
 }));
@@ -100,6 +100,15 @@ describe("RecordingHeader", () => {
       expect(screen.getByTestId("editable-display-name")).toHaveTextContent(
         "Test Recording",
       );
+    });
+
+    it("uses source names for the generated title and honours a saved rename", () => {
+      const recording = { id: "batch", file_name: "2 documents", status: "completed" };
+      const props = { recording, isTinyScreen: false, sourceNames: ["North-forecast.txt", "South-forecast.txt"] };
+      const { rerender } = render(<RecordingHeader {...props} />);
+      expect(screen.getByTestId("editable-display-name")).toHaveTextContent("North-forecast.txt & South-forecast.txt");
+      rerender(<RecordingHeader {...props} recording={{ ...recording, displayname: "April forecast" }} />);
+      expect(screen.getByTestId("editable-display-name")).toHaveTextContent("April forecast");
     });
 
     it("should render status badge", () => {

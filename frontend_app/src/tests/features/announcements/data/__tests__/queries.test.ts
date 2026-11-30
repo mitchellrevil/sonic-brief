@@ -27,6 +27,10 @@ describe('announcements feature query contracts', () => {
 
     expect(userQuery.queryKey).toEqual(['announcements', 'list']);
     expect(typeof userQuery.queryFn).toBe('function');
+    expect(userQuery.staleTime).toBe(5 * 60 * 1000);
+    expect(userQuery.refetchInterval).toBe(5 * 60 * 1000);
+    expect(userQuery.refetchIntervalInBackground).toBe(false);
+    expect(userQuery.refetchOnWindowFocus).toBe(true);
 
     expect(adminQuery.queryKey).toEqual([
       'announcements',

@@ -1,17 +1,33 @@
 {
   "version": "2.0",
+  "telemetryMode": "OpenTelemetry",
   "logging": {
     "fileLoggingMode": "debugOnly",
     "logLevel": {
-      "default": "Information",
+      "default": "Warning",
       "Host.Aggregator": "Warning",
       "Host.Results": "Information",
-      "Function": "Information",
-      "Function.blob_trigger.User": "Information",
-      "Function.ReprocessAnalysisQueue.User": "Information",
-      "Worker": "Information",
+      "Function": "Warning",
+      "Worker": "Warning",
       "Azure.Core": "Warning",
       "Azure.Storage": "Warning"
+    },
+    "OpenTelemetry": {
+      "logLevel": {
+        "default": "Warning",
+        "Function.StartJobProcessing": "None",
+        "Function.StartJobReanalysis": "None",
+        "Function.HealthReady": "None",
+        "Function.ImportUsageMetrics": "None",
+        "Function.RunJobPipeline": "None",
+        "Function.PollSourceExtraction": "None",
+        "Function.ExtractSourceText": "None",
+        "Function.BuildJobEvidence": "None",
+        "Function.CondenseEvidence": "None",
+        "Function.GenerateJobBrief": "None",
+        "Function.FinalizeReanalysis": "None",
+        "Function.RecordPipelineFailure": "None"
+      }
     }
   },
   "extensions": {
@@ -19,8 +35,9 @@
       "maxDegreeOfParallelism": 5
     },
     "queues": {
-      "batchSize": 3,
-      "newBatchThreshold": 0,
+      "maxPollingInterval": "00:00:05",
+      "batchSize": 1,
+      "newBatchThreshold": 4,
       "maxDequeueCount": 2,
       "visibilityTimeout": "00:05:00",
       "messageEncoding": "base64"
@@ -36,6 +53,6 @@
     "healthCheckInterval": "00:00:10",
     "healthCheckWindow": "00:02:00",
     "healthCheckThreshold": 6,
-    "counterThreshold": 0.80
+    "counterThreshold": 0.8
   }
 }

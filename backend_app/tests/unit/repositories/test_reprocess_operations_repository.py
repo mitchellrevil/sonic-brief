@@ -6,6 +6,7 @@ from azure.cosmos.exceptions import (
     CosmosResourceNotFoundError,
 )
 
+from app.core.errors.domain import ResourceNotReadyError
 from app.repositories.reprocess_operations import ReprocessOperationRepository
 
 
@@ -27,6 +28,8 @@ class InMemoryAsyncContainer:
         return deepcopy(self.items[item])
 
     async def replace_item(self, *, item: str, body: dict, **_options) -> dict:
+        if _options.get("etag") and self.items[item]["_etag"] != _options["etag"]:
+            raise CosmosHttpResponseError(status_code=412, message="Changed")
         return self._save({**body, "id": item})
 
     async def delete_item(self, *, item: str, partition_key: str, **_options) -> None:
@@ -63,6 +66,7 @@ def operation(operation_id: str, *, status: str = "pending_enqueue") -> dict:
 
 def repository():
     container = InMemoryAsyncContainer()
+    container._save({"id": "job-1", "type": "job", "status": "completed"})
     return ReprocessOperationRepository(FakeCosmosService(container)), container
 
 
@@ -102,4 +106,20 @@ async def test_releasing_a_lock_only_removes_the_matching_operation_lock():
     assert "reprocess-lock:job-1" in container.items
 
     await operations.release_lock("job-1", "operation-1")
+    assert "reprocess-lock:job-1" not in container.items
+
+@pytest.mark.asyncio
+async def test_recovery_and_rerun_cannot_both_use_the_same_job_revision():
+    operations, container = repository()
+    job = container.items["job-1"]
+    await operations.ensure_recovery_available(job["id"])
+    await operations.create_with_lock(operation("one"))
+    assert container.items["job-1"]["_etag"] != job["_etag"]
+    with pytest.raises(ResourceNotReadyError):
+        await operations.ensure_recovery_available(job["id"])
+    await operations.release_lock(job["id"], "one")
+    container._save({**job, "status": "queued", "processing_generation": "recovery"})
+    with pytest.raises(ResourceNotReadyError):
+        await operations.create_with_lock(operation("two"))
+    assert "two" not in container.items
     assert "reprocess-lock:job-1" not in container.items

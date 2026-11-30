@@ -22,7 +22,7 @@ export const server = setupServer(...handlers);
  */
 export function setupMSWHooks() {
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: 'warn' });
+    server.listen({ onUnhandledFrame: 'warn' });
   });
 
   afterEach(() => {

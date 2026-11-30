@@ -1,10 +1,31 @@
 import io
-import os
-import tempfile
-import pytest
 from unittest.mock import Mock
 
-from services.file_processing_service import FileProcessingService
+import pytest
+
+
+@pytest.mark.unit
+class TestFileProcessingServicePdfExtraction:
+    def test_extracts_text_in_page_order_and_skips_blank_pages(self, file_processing_service):
+        from reportlab.pdfgen.canvas import Canvas
+
+        buffer = io.BytesIO()
+        document = Canvas(buffer)
+        document.drawString(72, 720, "First page")
+        document.showPage()
+        document.showPage()
+        document.drawString(72, 720, "Last page")
+        document.save()
+
+        result = file_processing_service._extract_pdf_text(buffer.getvalue())
+
+        assert result.strip() == "First page\n\n\nLast page"
+
+    def test_rejects_malformed_pdf(self, file_processing_service):
+        from pypdf.errors import PdfReadError
+
+        with pytest.raises(PdfReadError):
+            file_processing_service._extract_pdf_text(b"not a PDF")
 
 
 @pytest.mark.unit
@@ -32,26 +53,40 @@ class TestFileProcessingServiceDocxExtraction:
         def fake_document(_):
             raise RuntimeError("simulated python-docx failure")
 
-        monkeypatch.setattr('services.file_processing_service.Document', fake_document)
-        monkeypatch.setattr('services.file_processing_service.docx2txt', Mock(process=Mock(return_value="fallback text")))
+        monkeypatch.setattr('transcripts.documents.Document', fake_document)
+        monkeypatch.setattr('transcripts.documents.docx2txt', Mock(process=Mock(return_value="fallback text")))
 
         # Any bytes will do since we're mocking the processing
         result = file_processing_service._extract_docx_text(b"fake-docx-bytes")
         assert result == "fallback text"
 
-    def test_extract_docx_text_handles_unlink_errors(self, monkeypatch, file_processing_service):
-        # Simulate python-docx failing, docx2txt succeeds, but os.unlink raises PermissionError
-        monkeypatch.setattr('services.file_processing_service.Document', lambda _: (_ for _ in ()).throw(RuntimeError("simulated python-docx failure")))
-        monkeypatch.setattr('services.file_processing_service.docx2txt', Mock(process=Mock(return_value="fallback text")))
+    def test_recovers_word_text_despite_missing_package_metadata(self, file_processing_service):
+        from docx import Document
+        from zipfile import ZipFile
 
-        def fake_unlink(path):
-            raise PermissionError("simulated unlink failure")
-        # Patch only in module namespace so we can simulate unlink raising
-        monkeypatch.setattr('services.file_processing_service.os.unlink', fake_unlink)
+        original = io.BytesIO()
+        document = Document()
+        document.add_paragraph("Readable text despite missing metadata")
+        document.save(original)
 
-        result = file_processing_service._extract_docx_text(b"fake-docx-bytes")
-        assert result == "fallback text"
-        # Restore unlink for cleanliness (monkeypatch fixture handles it)
+        reduced_package = io.BytesIO()
+        with ZipFile(original) as source, ZipFile(reduced_package, "w") as reduced:
+            for name in source.namelist():
+                if name != "[Content_Types].xml":
+                    reduced.writestr(name, source.read(name))
+
+        assert file_processing_service._extract_docx_text(reduced_package.getvalue()) == (
+            "Readable text despite missing metadata"
+        )
+
+    def test_rejects_a_corrupt_word_package_with_a_specific_failure(self, file_processing_service):
+        from core.failure_reason import explain_failure
+        from transcripts.documents import FileProcessingError
+
+        with pytest.raises(FileProcessingError) as error:
+            file_processing_service._extract_docx_text(b"not an OOXML package")
+
+        assert explain_failure(error.value)["code"] == "invalid_source"
 
 
 @pytest.mark.unit

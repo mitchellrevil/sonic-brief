@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Dict, Optional
 
 from azure.core import MatchConditions
@@ -9,7 +9,9 @@ from azure.cosmos.exceptions import (
     CosmosResourceNotFoundError,
 )
 
+from .jobs import JobRepository
 from ..core.cosmos import CosmosService
+from ..core.errors.domain import ResourceNotReadyError
 
 
 ACTIVE_REPROCESS_STATUSES = frozenset(
@@ -69,15 +71,25 @@ class ReprocessOperationRepository:
             except CosmosHttpResponseError as exc:
                 if exc.status_code != 409:
                     raise
-                active = await self._operation_owning_lock(lock_id)
+                active = await self._active_lock_owner(lock_id)
                 if active is not None and active.get("status") in ACTIVE_REPROCESS_STATUSES:
                     return active, False
-                await self._delete_stale_lock(lock_id)
                 continue
 
             try:
+                # Take a new job revision under the lock. A recovery that read
+                # the old revision before admission must check the lock again.
+                jobs = JobRepository(self.cosmos)
+                job = await self.container.read_item(item=job_id, partition_key=job_id)
+                if (job.get("documents") or job.get("processing_generation")) and job.get("status") != "completed":
+                    raise ResourceNotReadyError("Wait for file processing to finish before running analysis.")
+                if not await jobs.replace_if_unchanged(job_id, job, expected_etag=job["_etag"]):
+                    raise ResourceNotReadyError("The job changed. Refresh before running analysis.")
                 created = await self.container.create_item(body=operation)
                 return created, True
+            except ResourceNotReadyError:
+                await self.release_lock(job_id, operation["id"])
+                raise
             except CosmosHttpResponseError as exc:
                 await self.release_lock(job_id, operation["id"])
                 if exc.status_code == 409:
@@ -135,31 +147,22 @@ class ReprocessOperationRepository:
             if exc.status_code != 412:
                 raise
 
-    async def _operation_owning_lock(
-        self,
-        lock_id: str,
-    ) -> Optional[Dict[str, Any]]:
+    async def ensure_recovery_available(self, job_id: str) -> None:
+        if await self._active_lock_owner(self._lock_id(job_id)):
+            raise ResourceNotReadyError("Analysis is already queued or running.")
+
+    async def _active_lock_owner(self, lock_id: str):
         try:
             lock = await self.container.read_item(item=lock_id, partition_key=lock_id)
         except CosmosResourceNotFoundError:
             return None
-        operation_id = lock.get("operation_id")
-        return await self.get(str(operation_id)) if operation_id else None
-
-    async def _delete_stale_lock(self, lock_id: str) -> None:
-        try:
-            lock = await self.container.read_item(item=lock_id, partition_key=lock_id)
-            concurrency_options = self._concurrency_options(lock.get("_etag"))
-            await self.container.delete_item(
-                item=lock_id,
-                partition_key=lock_id,
-                **concurrency_options,
-            )
-        except CosmosResourceNotFoundError:
-            return
-        except CosmosHttpResponseError as exc:
-            if exc.status_code != 412:
-                raise
+        operation = await self.get(lock["operation_id"])
+        if operation and operation.get("status") in ACTIVE_REPROCESS_STATUSES:
+            return operation
+        if operation is None and datetime.fromisoformat(lock["created_at"]) > datetime.now(UTC) - timedelta(minutes=5):
+            raise ResourceNotReadyError("Analysis is being queued. Refresh shortly.")
+        await self.release_lock(lock["job_id"], lock["operation_id"])
+        return None
 
     @staticmethod
     def _lock_id(job_id: str) -> str:

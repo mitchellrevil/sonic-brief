@@ -1,8 +1,8 @@
 import { CategorySelection } from "../CategorySelection";
 import { RecordingInterface } from "../RecordingInterface";
 import { useSimpleUploadFlow } from "../hooks/useSimpleUploadFlow";
+import { useUploadQueue } from "../../hooks/useUploadQueue";
 import { SimpleUploadShell } from "./SimpleUploadShell";
-import { useUploadQueue } from "@/hooks/useUploadQueue";
 import { useBreadcrumbs } from "@/hooks/useBreadcrumbs";
 
 export function SimpleUploadPage() {

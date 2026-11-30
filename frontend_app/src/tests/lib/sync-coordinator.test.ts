@@ -11,7 +11,7 @@
  * 3. Coordinator prevents overlapping syncs (existing behavior)
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Import after mocks are set up
 import { isSyncNeeded, startSync } from '@/features/recordings/data/sync-service';
@@ -19,9 +19,27 @@ import {
   executeSyncWithLock,
   isSyncInProgress,
   resetCoordinator,
+  shouldSync,
+  triggerSyncDebounced,
   triggerSyncImmediate,
 } from '@/lib/sync-coordinator';
 import { getPendingRecordings, getQueuedCount } from '@/lib/pwa-queue';
+import { rememberOfflineUser } from "@/lib/offline-template-store";
+import { PermissionLevel } from '@/types/permissions';
+
+const uploadFixture = vi.hoisted(() => ({
+  claims: new Map<string, { status: string; uploadOwner: string }>(),
+}));
+
+// Cross-tab locking and real IndexedDB are covered by upload-sync-lock.spec.ts.
+// Keep this suite focused on coordinator scheduling while running the real sync service.
+vi.mock('@/lib/upload-sync-lock', () => ({
+  withUploadSyncLock: (_account: string, work: (lock: unknown) => Promise<unknown>) => work({
+    owner: 'coordinator-test-owner',
+    signal: new AbortController().signal,
+    assertOwned: async () => {},
+  }),
+}));
 
 // Mock the dependencies BEFORE importing modules so mocks are applied correctly
 vi.mock('@/lib/online-status', () => ({
@@ -32,21 +50,42 @@ vi.mock('@/lib/online-status', () => ({
 vi.mock('@/lib/pwa-queue', () => ({
   getPendingRecordings: vi.fn(() => Promise.resolve([])),
   getQueuedCount: vi.fn(() => Promise.resolve(0)),
-  markRecordingUploading: vi.fn(() => Promise.resolve()),
+  markRecordingUploading: vi.fn((id: string, ownership: { owner: string }) => {
+    uploadFixture.claims.set(id, { status: 'uploading', uploadOwner: ownership.owner });
+    return Promise.resolve();
+  }),
   markRecordingUploaded: vi.fn(() => Promise.resolve()),
   markRecordingFailed: vi.fn(() => Promise.resolve()),
-  getQueuedRecording: vi.fn(() => Promise.resolve(null)),
+  releaseRecordingUpload: vi.fn((id: string) => {
+    uploadFixture.claims.delete(id);
+    return Promise.resolve();
+  }),
+  getQueuedRecording: vi.fn((id: string) => Promise.resolve(uploadFixture.claims.get(id))),
 }));
 
 vi.mock('@/features/recordings/data/api', () => ({
-  uploadFile: vi.fn(() => Promise.resolve({ id: 'test-id' })),
+  uploadFile: vi.fn(() => Promise.resolve({ job_id: 'test-id' })),
+}));
+
+vi.mock('@/lib/ffmpegConvert', () => ({
+  convertToWavWithFFmpeg: vi.fn((file: File) => Promise.resolve(
+    new File([file], 'converted.wav', { type: 'audio/wav' }),
+  )),
 }));
 
 describe('Sync Coordinator Integration', () => {
+  afterEach(() => {
+    resetCoordinator();
+    vi.useRealTimers();
+  });
   beforeEach(() => {
     // Reset coordinator state before each test
     resetCoordinator();
     vi.clearAllMocks();
+    uploadFixture.claims.clear();
+    vi.mocked(getPendingRecordings).mockResolvedValue([]);
+    vi.mocked(getQueuedCount).mockResolvedValue(0);
+    rememberOfflineUser({ user_id: 'sync-test-user', email: 'sync-test@example.com', permission: PermissionLevel.USER });
   });
 
   describe('Critical: Deadlock Prevention', () => {
@@ -81,7 +120,7 @@ describe('Sync Coordinator Integration', () => {
       expect(getPendingRecordings).toHaveBeenCalled();
       
       // Verify sync was actually attempted (not aborted early)
-      expect(result.success).toBeGreaterThanOrEqual(0);
+      expect(result.success).toBe(1);
       expect(result.total).toBe(1);
     });
 
@@ -135,6 +174,7 @@ describe('Sync Coordinator Integration', () => {
       // Assert: Should process all 3 items
       expect(result).toBeDefined();
       expect(result.total).toBe(3);
+      expect(result.success).toBe(3);
       
       // This will FAIL with current implementation - deadlock prevents processing
       expect(getPendingRecordings).toHaveBeenCalled();
@@ -172,20 +212,23 @@ describe('Sync Coordinator Integration', () => {
       vi.mocked(getPendingRecordings).mockResolvedValue([]);
       vi.mocked(getQueuedCount).mockResolvedValue(0);
 
-      const startTime = Date.now();
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+      vi.mocked(getQueuedCount).mockResolvedValue(1);
+      const sync = vi.fn().mockResolvedValue({ success: 1 });
 
-      // Act: Trigger 3 syncs in rapid succession
-      await triggerSyncImmediate('test-rate-1', () => startSync());
-      
-      // Wait for rate limit window
-      await new Promise(resolve => setTimeout(resolve, 3100)); // Min interval is 3s
-      
-      await triggerSyncImmediate('test-rate-2', () => startSync());
+      await triggerSyncImmediate('test-rate-1', sync);
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect(await shouldSync()).toBe(false);
 
-      const elapsed = Date.now() - startTime;
+      await vi.advanceTimersByTimeAsync(2999);
+      await triggerSyncImmediate('test-rate-early', sync);
+      expect(sync).toHaveBeenCalledTimes(1);
 
-      // Assert: Second sync should only happen after rate limit period
-      expect(elapsed).toBeGreaterThanOrEqual(3000);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await shouldSync()).toBe(true);
+      await triggerSyncImmediate('test-rate-2', sync);
+      expect(sync).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -228,6 +271,107 @@ describe('Sync Coordinator Integration', () => {
   });
 
   describe('Edge Cases', () => {
+    it('does not read the queue or start sync for a signed-out online event', async () => {
+      localStorage.removeItem('sonic-offline-session-v1');
+      window.dispatchEvent(new Event('sonic:auth-session-cleared'));
+      const sync = vi.fn();
+
+      expect(await shouldSync()).toBe(false);
+      expect(await triggerSyncDebounced('online-event', sync)).toBeNull();
+      expect(await triggerSyncImmediate('periodic', sync)).toBeNull();
+      expect(await executeSyncWithLock('late-event', sync)).toBeNull();
+      expect(getQueuedCount).not.toHaveBeenCalled();
+      expect(sync).not.toHaveBeenCalled();
+    });
+
+    it('settles pending triggers without accessing another account after a switch', async () => {
+      vi.useFakeTimers();
+      const sync = vi.fn();
+      const pending = triggerSyncDebounced('online-event', sync);
+      rememberOfflineUser({ user_id: 'other-user', email: 'other@example.com', permission: PermissionLevel.USER });
+
+      await expect(pending).resolves.toBeNull();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(getQueuedCount).not.toHaveBeenCalled();
+      expect(sync).not.toHaveBeenCalled();
+    });
+
+    it('discards a queue check when the initiating account signs out', async () => {
+      let resolveCount!: (count: number) => void;
+      vi.mocked(getQueuedCount).mockImplementationOnce(() => new Promise(resolve => { resolveCount = resolve; }));
+      const sync = vi.fn();
+      const pending = triggerSyncImmediate('online-event', sync);
+      localStorage.removeItem('sonic-offline-session-v1');
+      window.dispatchEvent(new Event('sonic:auth-session-cleared'));
+      resolveCount(1);
+
+      await expect(pending).resolves.toBeNull();
+      expect(sync).not.toHaveBeenCalled();
+    });
+
+    it('discards a stale queue rejection after sign-out and same-account sign-in', async () => {
+      let rejectCount!: (error: Error) => void;
+      vi.mocked(getQueuedCount).mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectCount = reject; }));
+      const pending = shouldSync();
+      window.dispatchEvent(new Event('sonic:auth-session-cleared'));
+      rememberOfflineUser({ user_id: 'sync-test-user', email: 'sync-test@example.com', permission: PermissionLevel.USER });
+      rejectCount(new Error('Sign in before accessing saved recordings.'));
+
+      await expect(pending).resolves.toBe(false);
+    });
+
+    it('keeps genuine storage failures diagnosable for the current account', async () => {
+      vi.useFakeTimers();
+      const error = new Error('IndexedDB unavailable');
+      vi.mocked(getQueuedCount).mockRejectedValueOnce(error);
+      const sync = vi.fn();
+      const pending = triggerSyncDebounced('online-event', sync);
+      const failure = expect(pending).rejects.toBe(error);
+
+      await vi.advanceTimersByTimeAsync(1500);
+      await failure;
+      expect(sync).not.toHaveBeenCalled();
+    });
+
+    it('settles a delayed trigger replaced by an immediate sync', async () => {
+      vi.useFakeTimers();
+      vi.mocked(getQueuedCount).mockResolvedValue(1);
+      const delayedSync = vi.fn();
+      const pending = triggerSyncDebounced('online-event', delayedSync);
+      const immediateSync = vi.fn().mockResolvedValue('uploaded');
+
+      await expect(triggerSyncImmediate('manual-retry', immediateSync)).resolves.toBe('uploaded');
+      await expect(pending).resolves.toBeNull();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(delayedSync).not.toHaveBeenCalled();
+      expect(immediateSync).toHaveBeenCalledOnce();
+    });
+
+    it('coalesces signed-in online events and resumes sync for the current account', async () => {
+      vi.useFakeTimers();
+      vi.mocked(getQueuedCount).mockResolvedValue(1);
+      const sync = vi.fn().mockResolvedValue('uploaded');
+      const first = triggerSyncDebounced('online-event', sync);
+      const second = triggerSyncDebounced('periodic', sync);
+
+      await vi.advanceTimersByTimeAsync(1500);
+      await expect(Promise.all([first, second])).resolves.toEqual(['uploaded', 'uploaded']);
+      expect(sync).toHaveBeenCalledOnce();
+    });
+
+    it('does not expose a previous account sync result to the new account', async () => {
+      let completeSync!: (result: string) => void;
+      const first = executeSyncWithLock('first-account', () => new Promise(resolve => { completeSync = resolve; }));
+      const joined = executeSyncWithLock('same-account', vi.fn());
+      rememberOfflineUser({ user_id: 'other-user', email: 'other@example.com', permission: PermissionLevel.USER });
+      const otherSync = vi.fn();
+
+      await expect(executeSyncWithLock('other-account', otherSync)).resolves.toBeNull();
+      completeSync('first-account-result');
+      await expect(Promise.all([first, joined])).resolves.toEqual([null, null]);
+      expect(otherSync).not.toHaveBeenCalled();
+    });
+
     it('should handle sync when offline', async () => {
       // Arrange: Mock offline state
       const { isOnline } = await import('@/lib/online-status');

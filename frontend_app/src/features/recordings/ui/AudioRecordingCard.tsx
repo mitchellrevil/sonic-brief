@@ -14,7 +14,7 @@ import {
 import { getTeamsEventId } from "../data/recording-source";
 import { normalizeRecordingStatus } from "../data/recording-status";
 import type { ReactNode } from "react";
-import type { RecordingSummary } from "../data/file-entry";
+import type { RecordingSummary } from "../data/summary";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -30,8 +30,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { EditableDisplayName } from "@/components/ui/editable-display-name";
+import { RecordingNameEditor } from "@/features/recordings/ui/RecordingNameEditor";
 import { StatusBadge } from "@/components/ui/status-badge";
+import {
+  FILE_EXPIRY_WARNING_DAYS,
+  FILE_RETENTION_DAYS,
+} from "@/config/retention";
 import { formatDateTime, formatDuration, parseDate } from "@/lib/date-utils";
 import { getDisplayName } from "@/lib/display-name-utils";
 import { cn } from "@/lib/utils";
@@ -96,13 +100,13 @@ const AudioRecordingCardComponent = ({
       : null;
   const createdDate = parseDate(recording.created_at);
   const updatedDate = parseDate(recording.updated_at);
-  const expiry = getExpiry(recording._ts, recording.ttl);
+  const expiry = getExpiry(recording);
   const shouldShowUpdated = Boolean(
     updatedDate &&
     (!createdDate || updatedDate.getTime() >= createdDate.getTime()),
   );
   const status = normalizeRecordingStatus(recording.status);
-  const isQueued = status === "queued";
+  const isQueued = status === "queued" && !recording.file_path;
   const canRetry =
     Boolean(onRetryProcessing) &&
     !isQueued &&
@@ -167,7 +171,7 @@ const AudioRecordingCardComponent = ({
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           {isEditable ? (
-            <EditableDisplayName
+            <RecordingNameEditor
               job={recording}
               className="min-w-0 flex-1 text-sm leading-snug font-semibold"
             />
@@ -341,32 +345,29 @@ function MetadataItem({
   );
 }
 
-function getExpiry(
-  updatedAtSeconds: number | undefined,
-  ttlSeconds: number | null | undefined,
-) {
-  if (
-    !Number.isFinite(updatedAtSeconds) ||
-    !Number.isFinite(ttlSeconds) ||
-    (ttlSeconds ?? 0) <= 0
-  ) {
-    return null;
-  }
-
+function getExpiry(recording: RecordingSummary) {
+  const fixedDeadline = parseDate(recording.expires_at);
+  const createdDate = parseDate(recording.created_at);
+  // Legacy jobs use creation time, never the mutable Cosmos timestamp.
   const expiresAt =
-    ((updatedAtSeconds as number) + (ttlSeconds as number)) * 1000;
+    fixedDeadline?.getTime() ??
+    ((recording.ttl ?? 0) > 0 && createdDate
+      ? createdDate.getTime() + FILE_RETENTION_DAYS * 86_400_000
+      : NaN);
+  if (!Number.isFinite(expiresAt)) return null;
   const remainingMs = expiresAt - Date.now();
-  const warningWindowMs = 15 * 86_400_000;
+  const warningWindowMs = FILE_EXPIRY_WARNING_DAYS * 86_400_000;
 
   if (remainingMs >= warningWindowMs) {
     return null;
   }
 
   const days = Math.max(0, Math.ceil(remainingMs / 86_400_000));
-  const daysLabel = `${days} ${days === 1 ? "day" : "days"}`;
+  const daysLabel =
+    remainingMs <= 0 ? "Expired" : `${days} ${days === 1 ? "day" : "days"}`;
   const expiryDate = formatDateTime(expiresAt);
   const hoverText =
-    days === 0
+    remainingMs <= 0
       ? `This recording has reached its expiry time (${expiryDate}).`
       : `This recording expires in ${daysLabel} (${expiryDate}).`;
 
@@ -390,7 +391,7 @@ function ExpiryMetadata({
     >
       <dt className="flex items-center gap-1">
         <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-        Expires:
+        {daysLabel !== "Expired" && "Expires:"}
       </dt>
       <dd className="font-medium whitespace-nowrap">
         <time dateTime={new Date(expiresAt).toISOString()}>{daysLabel}</time>

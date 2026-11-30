@@ -37,6 +37,7 @@ import type {
 } from "@/types/audio-upload";
 import type { RecordingCapture, RecordingMode } from "./audio-capture";
 import type { TalkingPointSection } from "./talkingPointNavigation";
+import { captureException, exposeFeature, featureEvent, newActionId } from "@/lib/telemetry";
 import { RECORDING_CONSENT_POLICY_VERSION } from "@/types/audio-upload";
 import {
   AlertDialog,
@@ -61,9 +62,9 @@ import { Switch } from "@/components/ui/switch";
 import { DEFAULT_RECORDING_DISCLAIMER } from "@/config/recordingDisclaimer";
 import {
   fetchAudioBlob,
-  updateJobDisplayName,
   uploadFile,
-} from "@/features/recordings/data/api";
+  useRecordingRename,
+} from "@/features/recordings";
 import { PromptMetadataDisclaimer } from "@/features/uploads/shared/PromptMetadataDisclaimer";
 import { useScreenWakeLock } from "@/hooks/useScreenWakeLock";
 import { useAudioAnalyzer } from "@/hooks/useAudioAnalyzer";
@@ -149,6 +150,9 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
   const [isPreparingRecording, setIsPreparingRecording] = useState(false);
   const [recordingMode, setRecordingMode] =
     useState<RecordingMode>("microphone");
+  const recordingActionId = useRef<string | undefined>(undefined);
+  const recordingFeatureRef = useRef<"recording_normal" | "recording_hybrid">("recording_normal");
+  const recordingOutcomeRef = useRef<"succeeded" | "failed" | "cancelled" | undefined>(undefined);
   const [voiceIsolationEnabled, setVoiceIsolationEnabled] = useState(false);
   const [voiceIsolationApplied, setVoiceIsolationApplied] = useState(false);
   const [systemAudioAvailable, setSystemAudioAvailable] = useState(false);
@@ -186,6 +190,7 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
 
   // Refs
   const router = useRouter();
+  const updateJobDisplayName = useRecordingRename();
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunks = useRef<Array<Blob>>([]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -455,6 +460,10 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
         mediaRecorderRef.current &&
         mediaRecorderRef.current.state !== "inactive"
       ) {
+        if (!recordingOutcomeRef.current) {
+          recordingOutcomeRef.current = "cancelled";
+          featureEvent(recordingFeatureRef.current, "cancelled", {}, recordingActionId.current);
+        }
         mediaRecorderRef.current.stop();
       }
       cleanupRecordingCapture();
@@ -522,6 +531,10 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
       onSourceEnded: () => {
         const recorder = mediaRecorderRef.current;
         if (recorder && recorder.state !== "inactive") {
+          if (!recordingOutcomeRef.current) {
+            recordingOutcomeRef.current = "cancelled";
+            featureEvent(recordingFeatureRef.current, "cancelled", {}, recordingActionId.current);
+          }
           recordingToasts.interrupted();
           recorder.stop();
         }
@@ -585,8 +598,39 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
     };
   };
 
+  useEffect(() => {
+    const template = { template_id: subcategoryId };
+    exposeFeature("recording_normal", template);
+    const mediaDevices = (navigator as { mediaDevices?: Partial<MediaDevices> }).mediaDevices;
+    if (typeof mediaDevices?.getDisplayMedia === "function") {
+      exposeFeature("recording_hybrid", template);
+      exposeFeature("system_audio", template);
+    } else {
+      exposeFeature("recording_hybrid", { ...template, availability: "unavailable" });
+      exposeFeature("system_audio", { ...template, availability: "unavailable" });
+    }
+    const supportedConstraints = mediaDevices?.getSupportedConstraints?.();
+    if (supportedConstraints && "voiceIsolation" in supportedConstraints && supportedConstraints.voiceIsolation === true) {
+      exposeFeature("voice_isolation", template);
+    } else {
+      exposeFeature("voice_isolation", { ...template, availability: "unavailable" });
+    }
+    exposeFeature("submission", { ...template, source: "recording" });
+    exposeFeature("processing", { ...template, source: "recording" });
+    exposeFeature("draft_resume", template);
+    exposeFeature("offline_queue", template);
+    exposeFeature("offline_sync", template);
+  }, [subcategoryId]);
+
   const beginRecording = async (continuationBase: Blob | null) => {
     if (isPreparingRecording) return;
+    recordingActionId.current = newActionId();
+    const recordingFeature = recordingMode === "hybrid" ? "recording_hybrid" : "recording_normal";
+    recordingFeatureRef.current = recordingFeature;
+    recordingOutcomeRef.current = undefined;
+    featureEvent(recordingFeature, "attempted", { milestone: "started" }, recordingActionId.current);
+    if (recordingMode === "hybrid") featureEvent("system_audio", "attempted", { milestone: "requested" }, recordingActionId.current);
+    if (voiceIsolationEnabled) featureEvent("voice_isolation", "attempted", { milestone: "requested" }, recordingActionId.current);
     const continuationElapsedMs = continuationBase
       ? elapsedRecordingMsRef.current
       : 0;
@@ -614,6 +658,7 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
       mediaRecorderRef.current = mr;
 
       mr.onstart = () => {
+        featureEvent(recordingFeature, "succeeded", { milestone: "started" }, recordingActionId.current);
         setIsRecording(true);
         isRecordingRef.current = true;
         setIsPaused(false);
@@ -637,6 +682,13 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
       };
 
       mr.onerror = (event) => {
+        if (!recordingOutcomeRef.current) {
+          recordingOutcomeRef.current = "failed";
+          featureEvent(recordingFeature, "failed", {}, recordingActionId.current);
+          const error = new Error("MediaRecorderError");
+          error.name = event.error?.name ?? "MediaRecorderError";
+          captureException(error, { action_id: recordingActionId.current });
+        }
         console.error("MediaRecorder error:", event.error);
         recordingToasts.interrupted();
       };
@@ -652,6 +704,10 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
         cleanupRecordingCapture();
 
         if (segment.size === 0) {
+          if (!recordingOutcomeRef.current) {
+            recordingOutcomeRef.current = "cancelled";
+            featureEvent(recordingFeature, "cancelled", {}, recordingActionId.current);
+          }
           recordingToasts.empty();
           restoreContinuationBase();
           continuationBaseRef.current = null;
@@ -669,6 +725,9 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
             );
             rememberJoinedRecordingFormat();
           } catch (error) {
+            recordingOutcomeRef.current = "failed";
+            featureEvent(recordingFeature, "failed", {}, recordingActionId.current);
+            captureException(error, { action_id: recordingActionId.current });
             console.error("Failed to join recording segments:", error);
             toast.error(
               "Could not add the new segment. Your previous recording was preserved.",
@@ -686,6 +745,12 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
         }
 
         continuationBaseRef.current = null;
+        if (!recordingOutcomeRef.current) {
+          recordingOutcomeRef.current = "succeeded";
+          featureEvent(recordingFeature, "succeeded", { milestone: "completed" }, recordingActionId.current);
+          if (recordingSettingsRef.current?.system_audio_captured) featureEvent("system_audio", "succeeded", { milestone: "captured" }, recordingActionId.current);
+          if (recordingSettingsRef.current?.voice_isolation_applied) featureEvent("voice_isolation", "succeeded", { milestone: "applied" }, recordingActionId.current);
+        }
         audioBlobRef.current = completedRecording;
         setAudioURL(URL.createObjectURL(completedRecording));
         void saveDraftFromBlob(
@@ -710,6 +775,9 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
       setIsPaused(false);
       continuationBaseRef.current = null;
       restoreContinuationBase();
+      recordingOutcomeRef.current = typeof error === "object" && error !== null && "name" in error && error.name === "NotAllowedError" ? "cancelled" : "failed";
+      featureEvent(recordingFeature, recordingOutcomeRef.current, {}, recordingActionId.current);
+      if (recordingOutcomeRef.current === "failed") captureException(error, { action_id: recordingActionId.current });
       recordingToasts.microphoneError();
     } finally {
       setIsPreparingRecording(false);
@@ -841,6 +909,7 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
       setCurrentDraftId(existingDraft.id);
       recordingConsentRef.current = existingDraft.recordingConsent;
       setExistingDraft(null);
+      featureEvent("draft_resume", "succeeded", { milestone: "resumed" });
       toast.success("Draft restored successfully");
     } catch (error) {
       toast.error("Failed to restore draft");
@@ -1372,7 +1441,7 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
                       recordingMode === "microphone" ? "secondary" : "ghost"
                     }
                     className="h-10 gap-1.5 rounded-md px-2.5 text-sm lg:h-7 lg:gap-1 lg:rounded lg:px-2 lg:text-xs"
-                    onClick={() => changeRecordingMode("microphone")}
+                    onClick={() => { changeRecordingMode("microphone"); featureEvent("recording_normal", "attempted", { milestone: "selected" }); }}
                     disabled={
                       isRecording ||
                       isPreparingRecording ||
@@ -1389,7 +1458,7 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
                     size="sm"
                     variant={recordingMode === "hybrid" ? "secondary" : "ghost"}
                     className="h-10 gap-1.5 rounded-md px-2.5 text-sm lg:h-7 lg:gap-1 lg:rounded lg:px-2 lg:text-xs"
-                    onClick={() => changeRecordingMode("hybrid")}
+                    onClick={() => { changeRecordingMode("hybrid"); featureEvent("recording_hybrid", "attempted", { milestone: "selected" }); }}
                     disabled={
                       isRecording ||
                       isPreparingRecording ||
@@ -1406,7 +1475,7 @@ export function RecordingInterface(props: RecordingInterfaceProps) {
                 <label className="flex min-h-11 shrink-0 items-center gap-2 rounded-lg border px-2 py-2 text-[13px] lg:min-h-0 lg:rounded-none lg:border-0 lg:px-0 lg:py-0 lg:text-xs">
                   <Switch
                     checked={voiceIsolationEnabled}
-                    onCheckedChange={setVoiceIsolationEnabled}
+                    onCheckedChange={enabled => { setVoiceIsolationEnabled(enabled); if (enabled) featureEvent("voice_isolation", "attempted", { milestone: "selected" }); }}
                     disabled={
                       isRecording ||
                       isPreparingRecording ||

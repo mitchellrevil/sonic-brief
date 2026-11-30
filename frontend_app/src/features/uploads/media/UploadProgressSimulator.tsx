@@ -13,6 +13,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, Music, Plus, Upload } from "lucide-react";
+import type { ReactNode } from "react";
 import { Progress } from "@/components/ui/progress";
 import {
   Dialog,
@@ -40,6 +41,7 @@ interface UploadProgressProps {
   show?: boolean;
   /** Filename being uploaded */
   fileName?: string;
+  fileCount?: number;
   /** Callback to reset the form for another upload */
   onSubmitAnother?: () => void;
   /** Callback to dismiss a terminal upload message */
@@ -58,8 +60,43 @@ interface UploadProgressProps {
   isCancelled?: boolean;
   /** Whether cancellation is currently safe to offer */
   canCancel?: boolean;
+  onDismiss?: () => void;
   /** Aborts the active file transfer */
   onCancel?: () => void;
+}
+
+export function UploadProgressDialog({
+  children,
+  onDismiss,
+  hideClose = false,
+}: {
+  children: ReactNode;
+  onDismiss?: () => void;
+  hideClose?: boolean;
+}) {
+  return (
+    <AnimatePresence>
+      <Dialog
+        open
+        onOpenChange={(open) => {
+          if (!open) onDismiss?.();
+        }}
+      >
+        <DialogContent
+          className={hideClose ? "sm:max-w-md [&>button:last-child]:hidden" : "sm:max-w-md"}
+        >
+          <MotionDiv
+            variants={fadeInUp}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+          >
+            {children}
+          </MotionDiv>
+        </DialogContent>
+      </Dialog>
+    </AnimatePresence>
+  );
 }
 
 export function UploadProgressSimulator({
@@ -68,6 +105,7 @@ export function UploadProgressSimulator({
   onComplete,
   show = true,
   fileName = "File",
+  fileCount = 1,
   onSubmitAnother,
   onClose,
   isComplete = false,
@@ -77,6 +115,7 @@ export function UploadProgressSimulator({
   isFinalizing = false,
   isCancelled = false,
   canCancel = false,
+  onDismiss,
   onCancel,
 }: UploadProgressProps) {
   const [uploadSpeed, setUploadSpeed] = useState(0); // MB/s
@@ -151,15 +190,7 @@ export function UploadProgressSimulator({
     uploadSpeed > 0 ? (totalMB - uploadedMB) / uploadSpeed : 0;
 
   return (
-    <AnimatePresence>
-      <Dialog open={show} onOpenChange={() => {}}>
-          <DialogContent className="sm:max-w-md">
-            <MotionDiv
-              variants={fadeInUp}
-              initial="hidden"
-              animate="visible"
-              exit="exit"
-            >
+    <UploadProgressDialog onDismiss={onDismiss} hideClose={fileCount > 1 && isFinalizing}>
               <DialogHeader className="space-y-2">
                 <div className="flex items-center gap-2">
                   {hasError || isCancelled ? (
@@ -246,7 +277,9 @@ export function UploadProgressSimulator({
                     <div className="space-y-1 flex-1">
                       <div className="flex justify-between text-sm">
                         {isFinalizing ? (
-                          <span className="text-muted-foreground">Creating your recording…</span>
+                          <span className="text-muted-foreground">
+                            {fileCount > 1 ? "Starting analysis…" : "Creating your recording…"}
+                          </span>
                         ) : isPreparing ? (
                           <span className="text-muted-foreground">Requesting secure blob upload link...</span>
                         ) : isConverting ? (
@@ -334,9 +367,6 @@ export function UploadProgressSimulator({
                   </Button>
                 )}
               </div>
-            </MotionDiv>
-          </DialogContent>
-        </Dialog>
-    </AnimatePresence>
+    </UploadProgressDialog>
   );
 }

@@ -38,6 +38,7 @@ def mock_user_repository():
     repository.list = AsyncMock(return_value={"items": [], "total": 0})
     repository.iter_all = MagicMock()
     repository.get_by_id = AsyncMock(return_value=None)
+    repository.get_contact_details = AsyncMock(return_value={})
     return repository
 
 
@@ -192,9 +193,11 @@ class TestExportUserDetailsPdf:
     """Tests for user details PDF export."""
     
     @pytest.mark.asyncio
-    async def test_exports_user_pdf(self, export_service, mock_user_repository, mock_analytics_service):
+    @pytest.mark.parametrize('last_login', ['2023-01-01T00:00:00Z', 1672531200, 1672531200000])
+    async def test_exports_user_pdf(self, export_service, mock_user_repository, mock_analytics_service, last_login):
         """Given user, when exporting PDF, then creates file."""
         user = create_user()
+        user['last_login'] = last_login
         mock_user_repository.get_by_id.return_value = user
         mock_analytics_service.get_user_analytics.return_value = {
             "analytics": {"total_minutes": 100}
@@ -210,6 +213,32 @@ class TestExportUserDetailsPdf:
         assert result["file_path"].endswith(".pdf")
         
         # Clean up
+        if os.path.exists(result["file_path"]):
+            os.unlink(result["file_path"])
+
+    @pytest.mark.asyncio
+    async def test_escapes_dynamic_paragraph_text_before_rendering(self, export_service, mock_user_repository, mock_analytics_service):
+        """Profile and analytics text must remain literal, not renderer markup."""
+        from unittest.mock import patch
+
+        payload = '<img src="http://127.0.0.1/private"> & profile'
+        mock_user_repository.get_by_id.return_value = create_user(
+            email=payload,
+            full_name=payload,
+        )
+        mock_analytics_service.get_user_analytics.return_value = {
+            "analytics": {payload: payload}
+        }
+        mock_analytics_service.get_user_minutes_records.return_value = {"records": []}
+
+        with patch("reportlab.platypus.paraparser.ImageReader") as image_reader:
+            result = await export_service.export_user_details_pdf(
+                user_id="user_123",
+                include_analytics=True,
+            )
+
+        assert result["status"] == "success"
+        image_reader.assert_not_called()
         if os.path.exists(result["file_path"]):
             os.unlink(result["file_path"])
     

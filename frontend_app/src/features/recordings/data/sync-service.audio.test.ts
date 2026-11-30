@@ -1,15 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { startSync } from './sync-service';
 
+vi.mock('@/lib/upload-sync-lock', () => ({ withUploadSyncLock: (_account: string, work: (lock: unknown) => unknown) => work({ owner: 'test-owner', signal: new AbortController().signal, assertOwned: async () => {} }) }));
+
 const mocks = vi.hoisted(() => ({
   getPendingRecordings: vi.fn(),
   uploadFile: vi.fn(),
   convertToWavWithFFmpeg: vi.fn(),
 }));
+vi.mock('@/lib/offline-template-store', () => ({ getRememberedUser: () => ({ user_id: 'test-user' }) }));
 vi.mock('@/lib/online-status', () => ({ isOnline: () => Promise.resolve(true) }));
 vi.mock('@/lib/pwa-queue', () => ({
   getPendingRecordings: mocks.getPendingRecordings,
-  getQueuedRecording: () => Promise.resolve({ status: 'uploading' }),
+  getQueuedRecording: () => Promise.resolve({ status: 'uploading', uploadOwner: 'test-owner' }),
+  releaseRecordingUpload: vi.fn(),
   markRecordingUploading: vi.fn(),
   markRecordingUploaded: vi.fn(),
   markRecordingFailed: vi.fn(),

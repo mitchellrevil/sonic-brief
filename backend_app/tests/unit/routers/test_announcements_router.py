@@ -24,20 +24,23 @@ async def test_get_active_announcements_calls_service_and_shapes_response():
 
 
 @pytest.mark.asyncio
-async def test_get_announcement_by_id_shapes_response():
+async def test_get_announcement_by_id_returns_visible_announcement():
     from app.api.v1.routes.announcements import get_announcement_by_id
 
     announcement_service = AsyncMock()
-    announcement_service.get_announcement.return_value = {"id": "ann_123"}
+    visible = {"id": "ann_123"}
+    announcement_service.get_active_announcements_for_user.return_value = [visible]
+    current_user = {"id": "user_1", "email": "user@example.com"}
 
     result = await get_announcement_by_id(
         announcement_id="ann_123",
-        _current_user={"id": "user_1"},
+        current_user=current_user,
         announcement_service=announcement_service,
     )
 
-    assert result == {"status": "success", "announcement": {"id": "ann_123"}}
-    announcement_service.get_announcement.assert_awaited_once_with("ann_123")
+    assert result == {"status": "success", "announcement": visible}
+    announcement_service.get_active_announcements_for_user.assert_awaited_once_with(current_user)
+    announcement_service.get_announcement.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -45,12 +48,12 @@ async def test_get_announcement_by_id_raises_when_missing():
     from app.api.v1.routes.announcements import get_announcement_by_id
 
     announcement_service = AsyncMock()
-    announcement_service.get_announcement.return_value = None
+    announcement_service.get_active_announcements_for_user.return_value = [{"id": "ann_other"}]
 
     with pytest.raises(ResourceNotFoundError):
         await get_announcement_by_id(
             announcement_id="missing",
-            _current_user={"id": "user_1"},
+            current_user={"id": "user_1"},
             announcement_service=announcement_service,
         )
 

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useRouter } from "@tanstack/react-router";
 import type { PermissionLevel } from "@/types/permissions";
-import { useAuthSession } from "@/features/auth/hooks/useAuthSession";
+import { useAuthSession } from "@/shared/session/hooks/useAuthSession";
 import { buildLoginRedirectUrl } from "@/features/auth/lib/navigation";
 import { usePermissionGuard } from "@/hooks/usePermissions";
 

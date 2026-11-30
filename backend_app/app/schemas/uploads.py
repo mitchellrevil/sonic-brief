@@ -14,10 +14,29 @@ class RecordingConsentEvidenceRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
 
+class UploadRenewalRequest(BaseModel):
+    upload_grant: str = Field(..., min_length=1, max_length=8192)
+    action_id: str = Field(..., min_length=1, max_length=128)
+
+
 class UploadTokenRequest(BaseModel):
+    action_id: Optional[str] = Field(None, min_length=1, max_length=128)
     filename: str = Field(..., min_length=1, max_length=512, description="Original filename including extension")
     content_type: Optional[str] = Field(None, description="MIME type of the file")
     file_size: Optional[int] = Field(None, ge=1, description="File size in bytes")
+
+
+class UploadAttachmentTarget(BaseModel):
+    job_id: str = Field(..., min_length=1, max_length=128)
+    document_id: str = Field(..., min_length=1, max_length=128)
+    filename: str = Field(..., min_length=1, max_length=512)
+    retry: bool = False
+    audio_duration_seconds: float | None = Field(None, gt=0, allow_inf_nan=False)
+
+
+class AttachmentUploadCompleteRequest(BaseModel):
+    blob_url: str
+    attachment: UploadAttachmentTarget
 
 
 class UploadCompleteRequest(BaseModel):

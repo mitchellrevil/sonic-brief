@@ -3,6 +3,7 @@ import asyncio
 import csv
 import tempfile
 import os
+from xml.sax.saxutils import escape
 from datetime import UTC, datetime, timedelta
 from typing import Dict, Any, List, Optional, Set, TYPE_CHECKING, AsyncIterator
 from reportlab.lib.pagesizes import letter, A4
@@ -118,7 +119,7 @@ class ExportService:
                 record_count = len(users)
 
             timestamp = datetime.now(UTC).strftime('%Y%m%d_%H%M%S')
-            filename = f'community-brief-users-{timestamp}.csv'
+            filename = f'sonic-brief-users-{timestamp}.csv'
 
             return {
                 'status': 'success',
@@ -280,21 +281,21 @@ class ExportService:
                 continue
                 
             try:
-                user_date = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+                user_date = self._parse_datetime(created_at)
                 
                 if start_date:
-                    start_dt = datetime.fromisoformat(start_date)
+                    start_dt = self._parse_datetime(start_date)
                     if user_date < start_dt:
                         continue
                 
                 if end_date:
-                    end_dt = datetime.fromisoformat(end_date)
+                    end_dt = self._parse_datetime(end_date)
                     if user_date > end_dt:
                         continue
                 
                 filtered.append(user)
                 
-            except (ValueError, TypeError) as exc:
+            except (ValueError, TypeError, OverflowError, OSError) as exc:
                 self.logger.debug(
                     "export_user_filter_invalid_created_at",
                     exc_info=True,
@@ -306,22 +307,38 @@ class ExportService:
         
         return filtered
 
-    def _format_datetime(self, dt_string: Optional[str]) -> str:
-        """Format datetime string for display"""
-        if not dt_string:
+    @staticmethod
+    def _parse_datetime(value: Any) -> datetime:
+        """Normalize persisted ISO dates and Unix seconds/milliseconds to UTC."""
+        if isinstance(value, bool):
+            raise TypeError('Boolean is not a timestamp')
+        if isinstance(value, (int, float)):
+            seconds = value / 1000 if abs(value) >= 100_000_000_000 else value
+            return datetime.fromtimestamp(seconds, tz=UTC)
+        if isinstance(value, datetime):
+            parsed = value
+        elif isinstance(value, str):
+            parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        else:
+            raise TypeError('Unsupported timestamp')
+        return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+
+    def _format_datetime(self, dt_string: Any) -> str:
+        """Format supported persisted dates for display in UTC."""
+        if dt_string is None or dt_string == '':
             return 'N/A'
         
         try:
-            dt = datetime.fromisoformat(dt_string.replace('Z', '+00:00'))
+            dt = self._parse_datetime(dt_string)
             return dt.strftime('%Y-%m-%d %H:%M:%S UTC')
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError, OverflowError, OSError) as exc:
             self.logger.debug(
                 "export_datetime_format_failed",
                 exc_info=True,
                 value=dt_string,
                 error=str(exc),
             )
-            return dt_string
+            return str(dt_string)
 
     async def cleanup_temp_file(self, file_path: str):
         """Clean up temporary export file"""
@@ -388,7 +405,9 @@ class ExportService:
             styles = getSampleStyleSheet()
             story = []
 
-            story.append(Paragraph(f"User Details - {user.get('full_name','')} ({user.get('email','')})", styles['Title']))
+            full_name = escape(str(user.get('full_name', '')))
+            email = escape(str(user.get('email', '')))
+            story.append(Paragraph(f"User Details - {full_name} ({email})", styles['Title']))
             story.append(Spacer(1, 0.2 * inch))
 
             # Basic info
@@ -414,7 +433,7 @@ class ExportService:
                     if isinstance(analytics, dict):
                         # Pretty print some keys
                         for key, val in (analytics.get('analytics', {}) if 'analytics' in analytics else analytics).items():
-                            story.append(Paragraph(f"{key}: {val}", styles['Normal']))
+                            story.append(Paragraph(f"{escape(str(key))}: {escape(str(val))}", styles['Normal']))
                 except EXPORT_RENDER_ERRORS as exc:
                     self.logger.warning(
                         "export_user_pdf_analytics_render_failed",
@@ -427,7 +446,7 @@ class ExportService:
             doc.build(story)
 
             timestamp = datetime.now(UTC).strftime('%Y%m%d_%H%M%S')
-            filename = f'community-brief-user-{user_id}-{timestamp}.pdf'
+            filename = f'sonic-brief-user-{user_id}-{timestamp}.pdf'
 
             return {
                 'status': 'success',
@@ -524,22 +543,27 @@ class ExportService:
         categories_map: Dict[str, str] = {}
         subcategories_map: Dict[str, Dict[str, Any]] = {}
         
-        # Fetch users concurrently
+        # Fetch only display fields, preserving blank CSV emails for absent users.
         if user_ids:
-            user_tasks = {uid: asyncio.create_task(self.user_repository.get_by_id(uid)) for uid in user_ids}
-            for uid, task in user_tasks.items():
-                try:
-                    user = await task
-                    users_map[uid] = user.get('email', '') if user else ''
-                except EXPORT_SERVICE_ERRORS as exc:
-                    self.logger.warning(
-                        "export_lookup_user_fetch_failed",
-                        exc_info=True,
-                        user_id=uid,
-                        error=str(exc),
-                    )
-                    users_map[uid] = ''
-        
+            try:
+                contacts = await self.user_repository.get_contact_details(sorted(user_ids))
+                users_map = {uid: contacts.get(uid, {}).get('email', '') for uid in user_ids}
+            except EXPORT_SERVICE_ERRORS as exc:
+                self.logger.warning("export_contact_batch_read_failed", error_type=type(exc).__name__)
+                user_tasks = {uid: asyncio.create_task(self.user_repository.get_by_id(uid)) for uid in user_ids}
+                for uid, task in user_tasks.items():
+                    try:
+                        user = await task
+                        users_map[uid] = user.get('email', '') if user else ''
+                    except EXPORT_SERVICE_ERRORS as exc:
+                        self.logger.warning(
+                            "export_lookup_user_fetch_failed",
+                            exc_info=True,
+                            user_id=uid,
+                            error=str(exc),
+                        )
+                        users_map[uid] = ''
+
         # Resolve clean catalog records from the shared store when available.
         if self.prompt_store:
             # Folder and meeting-type snapshots are cached by PromptStore.

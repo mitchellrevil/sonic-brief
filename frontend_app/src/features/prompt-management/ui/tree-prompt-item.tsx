@@ -21,7 +21,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { PromptMetadataBadge } from "@/components/ui/prompt-metadata-badge";
-import { ModelLifecyclePopover } from "@/features/inference/ModelLifecyclePopover";
+import { ModelLifecyclePopover } from "@/features/inference";
 import { listItemFadeInUp, motion } from "@/lib/motion";
 import { getPromptVisibilityLabel } from "@/lib/prompt-visibility";
 import { cn } from "@/lib/utils";

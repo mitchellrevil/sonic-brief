@@ -61,6 +61,7 @@ const mockUsers: Array<User> = [
     email: "user2@example.com",
     name: "User Two",
     permission: PermissionLevel.EDITOR,
+    editor_usage_agreement_accepted: false,
     date: "2024-01-02T00:00:00Z",
     business_unit_ids: [],
     business_unit_names: [],
@@ -70,6 +71,8 @@ const mockUsers: Array<User> = [
     email: "user3@example.com",
     name: "User Three",
     permission: PermissionLevel.ADMIN,
+    editor_usage_agreement_accepted: true,
+    editor_usage_agreement_accepted_at: "2024-01-03T12:00:00Z",
     date: "2024-01-03T00:00:00Z",
     business_unit_ids: [],
     business_unit_names: [],
@@ -133,6 +136,9 @@ describe("UsersTable", () => {
       // Verify the table structure is correct
       const tableBody = document.querySelector("tbody");
       expect(tableBody).toBeInTheDocument();
+      expect(screen.getByText("Not accepted")).toBeInTheDocument();
+      expect(screen.getByText("Accepted")).toBeInTheDocument();
+      expect(screen.getByText("Not required")).toBeInTheDocument();
       
       // Should have correct number of data rows
       const rows = tableBody?.querySelectorAll("tr");

@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import Mock
 
-from services.analysis_service import AnalysisService, AnalysisServiceError
+from analysis.model_client import AnalysisModelClient, ModelRequestError
 
 
 def test_analyze_conversation_uses_responses_api(monkeypatch, app_config, mock_credential, sample_analysis_response):
@@ -10,7 +10,7 @@ def test_analyze_conversation_uses_responses_api(monkeypatch, app_config, mock_c
     mock_provider_instance.analyze.return_value = sample_analysis_response
     provider_class = Mock(return_value=mock_provider_instance)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class}
@@ -32,7 +32,7 @@ def test_analyze_conversation_uses_managed_identity(monkeypatch, app_config, moc
     mock_provider_instance.analyze.return_value = sample_analysis_response
     provider_class = Mock(return_value=mock_provider_instance)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class}
@@ -49,11 +49,11 @@ def test_analyze_conversation_raises_when_no_text(monkeypatch, app_config, mock_
     mock_provider_instance.analyze.side_effect = ValueError("Missing text output in response from OpenAI")
     provider_class = Mock(return_value=mock_provider_instance)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class}
     )
 
-    with pytest.raises(AnalysisServiceError):
+    with pytest.raises(ModelRequestError):
         svc.analyze_conversation("Hello world", None)

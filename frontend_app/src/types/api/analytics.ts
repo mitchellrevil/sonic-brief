@@ -65,7 +65,7 @@ export interface RecentJobSummary {
  */
 export interface AnalyticsOverview {
   total_users: number;
-  active_users: number;
+  active_users: number | null;
   total_jobs: number;
   total_transcription_minutes: number;
   peak_active_users: number;
@@ -99,7 +99,7 @@ export interface AnalyticsData {
   users?: Array<AnalyticsUserAggregate>;
   total_minutes: number;
   total_jobs: number;
-  active_users?: number;
+  active_users?: number | null;
   total_users?: number;
   peak_active_users?: number;
   prompts?: Array<PromptStats>;
@@ -121,7 +121,7 @@ export interface SystemAnalytics {
   period_days: number;
   start_date: string;
   end_date: string;
-  active_users?: number;
+  active_users?: number | null;
   peak_active_users?: number;
   analytics: AnalyticsData;
 }
@@ -151,88 +151,3 @@ export type UserMinutesResponse = {
   total_records: number;
   records: Array<UserMinuteRecord>;
 };
-
-/**
- * Admin session record
- */
-export type AdminSessionRecord = {
-  id: string;
-  user_id: string;
-  user_email?: string;
-  status: string;
-  created_at: string;
-  last_activity?: string;
-  last_heartbeat?: string;
-  ended_at?: string;
-  end_reason?: string;
-  ip_address?: string;
-  ip_addresses?: Array<string>;
-  activity_count?: number;
-  total_requests?: number;
-  duration_minutes?: number;
-};
-
-export type SessionRecord = AdminSessionRecord;
-
-/**
- * Admin sessions response
- */
-export type AdminSessionsResponse = {
-  period_days: number;
-  start_date?: string;
-  end_date?: string;
-  summary: {
-    total_sessions: number;
-    active_sessions: number;
-    expired_sessions: number;
-    closed_sessions: number;
-  };
-  items: Array<AdminSessionRecord>;
-  total: number;
-  limit: number;
-  offset: number;
-};
-
-/**
- * Active users response
- */
-export interface ActiveUsersResponse {
-  status: string;
-  data: {
-    active_users: Array<string>;
-    count: number;
-    period_minutes: number;
-    timestamp: string;
-  };
-}
-
-/**
- * User session duration response
- */
-export interface UserSessionDurationResponse {
-  status: string;
-  data: {
-    user_id: string;
-    total_session_duration_minutes: number;
-    period_days: number;
-    timestamp: string;
-  };
-}
-
-/**
- * Analytics event tracking request
- */
-export interface AnalyticsEventRequest {
-  event_type: string;
-  metadata?: Record<string, unknown>;
-  job_id?: string;
-}
-
-/**
- * Analytics event tracking response
- */
-export interface AnalyticsEventResponse {
-  status: string;
-  event_id?: string;
-  message: string;
-}

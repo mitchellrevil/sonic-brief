@@ -61,6 +61,22 @@ class UserWorkflowService:
             raise ResourceNotFoundError("user", user_id)
         return {"status": 200, "user": user}
 
+    async def acknowledge_editor_usage_agreement(
+        self,
+        *,
+        current_user: dict[str, Any],
+    ) -> dict[str, Any]:
+        agreement = await self.user_service.acknowledge_editor_usage_agreement(
+            current_user=current_user,
+        )
+        return {"status": 200, "data": agreement}
+
+    async def reset_editor_usage_agreement(self, *, user_id: str) -> dict[str, Any]:
+        agreement = await self.user_service.reset_editor_usage_agreement(
+            user_id=user_id,
+        )
+        return {"status": 200, "data": agreement}
+
     async def register_user(
         self,
         *,

@@ -9,7 +9,6 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { normalizePromptMetadata } from "../lib/prompt-metadata";
 import { usePromptManagement } from "../state/context";
 import { FormBuilderEditor } from "./form-builder";
 import { InferenceSettings } from "./InferenceSettings";
@@ -20,6 +19,7 @@ import type { DefinitionIssue } from "@/shared/schema/form-definition.schema";
 import type { FormSection } from "@/types/forms";
 import type { InferenceFields } from "./InferenceSettings";
 import { LazyMDEditor } from "@/components/lazy/LazyMDEditor";
+import { TranscriptionVocabulary } from "@/components/shared/TranscriptionVocabulary";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -45,7 +45,12 @@ import {
   getPromptVisibilityLabel,
   normalizePromptVisibility,
 } from "@/lib/prompt-visibility";
+import {
+  parseTranscriptionVocabulary,
+  vocabularyError,
+} from "@/lib/transcription-vocabulary";
 import { cn } from "@/lib/utils";
+import { normalizePromptMetadata } from "@/shared/data/templates/prompt-metadata";
 import { validateFormDefinition } from "@/shared/schema/form-definition.schema";
 
 
@@ -86,6 +91,7 @@ export function PromptEditor({ onCancel, onSave }: PromptEditorProps) {
 
   const [promptName, setPromptName] = useState("");
   const [promptContent, setPromptContent] = useState("");
+  const [vocabulary, setVocabulary] = useState("");
   const [preSessionTalkingPoints, setPreSessionTalkingPoints] = useState<
     Array<FormSection>
   >([]);
@@ -131,6 +137,7 @@ export function PromptEditor({ onCancel, onSave }: PromptEditorProps) {
     const promptNameValue = selectedPrompt.name;
 
     setPromptName(promptNameValue);
+    setVocabulary((promptSource.transcription_phrases ?? []).join("\n"));
     setPromptContent(firstPromptKey ? prompts[firstPromptKey] : "");
     setPreSessionTalkingPoints(
       structuredClone(promptSource.pre_session_talking_points),
@@ -156,6 +163,12 @@ export function PromptEditor({ onCancel, onSave }: PromptEditorProps) {
 
   const handleSave = async () => {
     if (!selectedPrompt) return;
+    const hintError = vocabularyError(vocabulary);
+    if (hintError) {
+      setActiveTab("vocabulary");
+      toast.error(hintError);
+      return;
+    }
 
     const pre = validateFormDefinition(preSessionTalkingPoints);
     const live = validateFormDefinition(inSessionTalkingPoints);
@@ -204,6 +217,7 @@ export function PromptEditor({ onCancel, onSave }: PromptEditorProps) {
         promptMetadata,
         inferenceSettings.recording_disclaimer_enabled,
         inferenceSettings.recording_disclaimer?.trim() || null,
+        parseTranscriptionVocabulary(vocabulary),
       );
 
       toast.success("Template saved successfully!");
@@ -370,7 +384,7 @@ export function PromptEditor({ onCancel, onSave }: PromptEditorProps) {
           onValueChange={setActiveTab}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <div className="border-b px-5">
+          <div className="overflow-x-auto border-b px-5">
             <TabsList className="text-muted-foreground h-11 justify-start gap-6 rounded-none bg-transparent p-0">
               <TabsTrigger
                 value="edit"
@@ -383,6 +397,12 @@ export function PromptEditor({ onCancel, onSave }: PromptEditorProps) {
                 className="data-[state=active]:border-primary h-11 rounded-none border-b-2 border-transparent bg-transparent px-0 shadow-none data-[state=active]:bg-transparent data-[state=active]:shadow-none"
               >
                 Forms
+              </TabsTrigger>
+              <TabsTrigger
+                value="vocabulary"
+                className="data-[state=active]:border-primary h-11 rounded-none border-b-2 border-transparent bg-transparent px-0 shadow-none data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+              >
+                Vocabulary
               </TabsTrigger>
               <TabsTrigger
                 value="versions"
@@ -435,6 +455,18 @@ export function PromptEditor({ onCancel, onSave }: PromptEditorProps) {
                     ? validateFormDefinition(inSessionTalkingPoints)
                     : []
                 }
+              />
+            </div>
+          </TabsContent>
+
+          <TabsContent
+            value="vocabulary"
+            className="mt-0 min-h-0 flex-1 overflow-y-auto p-5"
+          >
+            <div className="mx-auto max-w-4xl">
+              <TranscriptionVocabulary
+                value={vocabulary}
+                onChange={setVocabulary}
               />
             </div>
           </TabsContent>

@@ -5,7 +5,7 @@ import type { Browser, BrowserContext } from "@playwright/test";
 import type { E2ERole } from "./config";
 
 export const E2E_AUTH_TOKEN_STORAGE_KEY = "e2e_password_auth_token";
-const PASSWORD_AUTH_TOKEN_STORAGE_KEY = "community_brief_password_auth_token";
+const PASSWORD_AUTH_TOKEN_STORAGE_KEY = "sonic_brief_password_auth_token";
 
 function accessTokenFromState(state: any): string | null {
   for (const origin of state.origins ?? []) {

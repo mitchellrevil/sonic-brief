@@ -5,7 +5,7 @@ import { DevelopmentServerBanner } from "@/components/development-server-banner"
 import { InstallAppPrompt } from "@/components/pwa/InstallAppPrompt";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AnnouncementPopover } from '@/features/announcements/ui/AnnouncementPopover';
-import { useAuthSession } from "@/features/auth/hooks/useAuthSession";
+import { useAuthSession } from "@/shared/session/hooks/useAuthSession";
 import { buildLoginRedirectUrl } from "@/features/auth/lib/navigation";
 import { OfflinePreparation } from "@/components/pwa/OfflinePreparation";
 import { OfflineIndicator } from "@/components/pwa/OfflineIndicator";
@@ -38,7 +38,7 @@ function RouteComponent() {
   );
 }
 
-function LayoutContent() {
+export function LayoutContent() {
   const auth = useAuthSession();
   const { isLoading, hasNoBusinessUnit } = usePermissionGuard();
   const isOnline = useOnlineStatus();
@@ -54,7 +54,11 @@ function LayoutContent() {
   useEffect(() => {
     // Show dialog only if online, data is loaded, and user has no business unit
     // Don't show dialog when offline since API calls won't work
-    if (isOnline && !isLoading && hasNoBusinessUnit) {
+    if (
+      isOnline &&
+      !isLoading &&
+      hasNoBusinessUnit
+    ) {
       setShowBusinessUnitDialog(true);
     } else if (!isOnline) {
       // Hide dialog if we go offline
@@ -110,7 +114,7 @@ function LayoutContent() {
   return (
     <>
       <AppSidebar>
-        <main className="min-h-screen flex-1 flex flex-col overflow-x-hidden">
+        <main className="min-h-screen flex-1 flex flex-col overflow-x-clip">
           <OfflineIndicator />
           <InstallAppPrompt />
           <div className="flex-1">

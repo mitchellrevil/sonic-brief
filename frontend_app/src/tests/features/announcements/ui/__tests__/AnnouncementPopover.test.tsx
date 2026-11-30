@@ -21,8 +21,8 @@ vi.mock('@/features/announcements/data/api', () => ({
 
 // LocalStorage key constants (matching component implementation)
 const STORAGE_KEYS = {
-  DISMISSED: 'community-brief:announcements-dismissed',
-  READ: 'community-brief:announcements-read',
+  DISMISSED: 'sonic-brief:announcements-dismissed',
+  READ: 'sonic-brief:announcements-read',
 };
 
 // Mock announcement data

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ClipboardPaste,
   File,
@@ -6,19 +6,20 @@ import {
   Film,
   Image,
   Music,
+  Plus,
   Upload,
   X,
 } from "lucide-react";
+import {  getFileType } from "./mediaFiles";
+import type {FileTypeKey} from "./mediaFiles";
 import type { MediaUploadValues } from "@/shared/schema/audio-upload.schema";
 import type { UseFormReturn } from "react-hook-form";
-import type { FileTypeKey } from "./hooks/useMediaUpload";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FormField, FormItem, FormMessage } from "@/components/ui/form";
 import { MotionDiv } from "@/components/ui/motion";
 import { Textarea } from "@/components/ui/textarea";
 import { DURATION, EASING } from "@/lib/motion";
-
 
 // File type configurations with icons
 export const FILE_TYPES = {
@@ -69,7 +70,10 @@ export interface FileDropzoneProps {
   setTranscriptText: (text: string) => void;
   showTranscriptInput: boolean;
   setShowTranscriptInput: (show: boolean) => void;
-  handleFileSelect: (file: File) => void;
+  handleFilesSelect: (files: Array<File>, replace?: boolean) => void;
+  selectedFiles: Array<File>;
+  removeSelectedFile: (index: number) => void;
+  multiple?: boolean;
   handleDrop: (e: React.DragEvent) => void;
   handleTranscriptUpload: () => void;
   isWindowDrag: boolean;
@@ -85,7 +89,10 @@ function FileDropzoneComponent({
   setTranscriptText,
   showTranscriptInput,
   setShowTranscriptInput,
-  handleFileSelect,
+  handleFilesSelect,
+  selectedFiles,
+  removeSelectedFile,
+  multiple = true,
   handleDrop,
   handleTranscriptUpload,
   isWindowDrag,
@@ -159,7 +166,7 @@ function FileDropzoneComponent({
       e.preventDefault();
       setIsWindowDrag(false);
       if (e.dataTransfer?.files.length) {
-        handleFileSelect(e.dataTransfer.files[0]);
+        handleFilesSelect(Array.from(e.dataTransfer.files));
       }
     };
 
@@ -174,13 +181,14 @@ function FileDropzoneComponent({
       window.removeEventListener("dragleave", onDragLeave);
       window.removeEventListener("drop", onDrop);
     };
-  }, [handleFileSelect, setIsWindowDrag]);
+  }, [handleFilesSelect, setIsWindowDrag]);
 
-  const renderFileIcon = () => {
-    if (!fileType || fileType === "other")
+  const replaceSelection = useRef(false);
+  const renderFileIcon = (type: FileTypeKey | null) => {
+    if (!type || type === "other")
       return <File className="text-muted-foreground h-8 w-8" />;
 
-    const config = FILE_TYPES[fileType];
+    const config = FILE_TYPES[type];
     const IconComponent = config.icon;
     return <IconComponent className="text-primary h-8 w-8" />;
   };
@@ -227,7 +235,8 @@ function FileDropzoneComponent({
           <FormItem>
             <MotionDiv
               onClick={() => {
-                if (!showTranscriptInput) {
+                if (!showTranscriptInput && (!field.value || multiple)) {
+                  replaceSelection.current = false;
                   fileInputRef.current?.click();
                 }
               }}
@@ -236,7 +245,7 @@ function FileDropzoneComponent({
                 e.preventDefault();
                 setIsWindowDrag(true);
               }}
-              className={`group bg-card relative rounded-xl border border-dashed px-4 py-6 sm:px-6 sm:py-8 ${showTranscriptInput ? "cursor-default" : "cursor-pointer"} ${field.value ? "border-primary/50 border-solid" : ""}`}
+              className={`bg-card group relative rounded-xl border border-dashed px-4 py-6 sm:px-6 sm:py-8 ${showTranscriptInput ? "cursor-default" : "cursor-pointer"} ${field.value ? "border-primary/50 border-solid" : ""}`}
               whileHover={{
                 scale: 1.01,
                 y: -2,
@@ -251,10 +260,16 @@ function FileDropzoneComponent({
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple={multiple}
+                aria-label="Choose files"
                 accept="audio/*,video/*,image/*,.pdf,.doc,.docx,.txt,.rtf,.srt,.vtt,.json"
+                onClick={(e) => e.stopPropagation()}
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) handleFileSelect(f);
+                  const files = Array.from(e.target.files || []);
+                  if (replaceSelection.current) handleFilesSelect(files, true);
+                  else handleFilesSelect(files);
+                  replaceSelection.current = false;
+                  e.target.value = "";
                 }}
                 className="hidden"
               />
@@ -440,42 +455,89 @@ function FileDropzoneComponent({
               {field.value && (
                 <div className="relative z-10 mx-auto max-w-3xl space-y-4 sm:grid sm:grid-cols-2 sm:items-start sm:gap-8 sm:space-y-0">
                   <div className="space-y-3 sm:space-y-4">
-                    <div className="flex items-center gap-3 sm:gap-4">
-                      {renderFileIcon()}
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-base font-semibold sm:text-lg">
-                          {field.value.name}
-                        </p>
-                        <p className="text-muted-foreground text-xs">
-                          {(field.value.size / 1024 / 1024).toFixed(2)} MB
-                        </p>
-                      </div>
-                    </div>
-                    {renderFileTypeInfo()}
+                    <ul aria-label="Selected attachments" className="divide-y">
+                      {(selectedFiles.length
+                        ? selectedFiles
+                        : [field.value]
+                      ).map((file, index) => (
+                        <li
+                          key={index}
+                          className="flex items-center gap-3 py-2 first:pt-0"
+                        >
+                          {renderFileIcon(getFileType(file))}
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className="truncate text-base font-semibold"
+                              title={file.name}
+                            >
+                              {file.name}
+                            </p>
+                            <p className="text-muted-foreground text-xs">
+                              {(file.size / 1024 / 1024).toFixed(2)} MB
+                            </p>
+                          </div>
+                          {selectedFiles.length > 1 && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Remove ${file.name}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                removeSelectedFile(index);
+                              }}
+                            >
+                              <X className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                    {selectedFiles.length <= 1 && renderFileTypeInfo()}
                     <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          fileInputRef.current?.click();
-                        }}
-                      >
-                        Replace
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          field.onChange(undefined);
-                          resetForm();
-                        }}
-                      >
-                        Remove
-                      </Button>
+                      {multiple && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={selectedFiles.length >= 10}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            replaceSelection.current = false;
+                            fileInputRef.current?.click();
+                          }}
+                        >
+                          <Plus className="mr-1 h-4 w-4" /> Add files
+                        </Button>
+                      )}
+                      {selectedFiles.length <= 1 && (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              replaceSelection.current = true;
+                              fileInputRef.current?.click();
+                            }}
+                          >
+                            Replace
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              field.onChange(undefined);
+                              resetForm();
+                            }}
+                          >
+                            Remove
+                          </Button>
+                        </>
+                      )}
                     </div>
                   </div>
                   <div className="text-muted-foreground space-y-2 border-t pt-3 text-sm sm:space-y-3 sm:border-t-0 sm:pt-0">

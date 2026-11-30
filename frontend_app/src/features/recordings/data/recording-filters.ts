@@ -1,4 +1,4 @@
-import type { RecordingSummary } from "./file-entry";
+import type { RecordingSummary } from "./summary";
 import { parseDate } from "@/lib/date-utils";
 
 
@@ -14,6 +14,8 @@ export function matchesRecordingStatus(
   filter?: string,
 ): boolean {
   if (!filter || filter === "all") return true;
+  if (filter === "queued" || filter === "uploaded")
+    return status === "queued" || status === "uploaded";
   if (filter === "processing")
     return [
       "processing",

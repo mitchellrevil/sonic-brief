@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handlers } from "./mocks/handlers";
 
 /**
  * Phase 4: Test Infrastructure Expansion Tests
@@ -339,6 +338,13 @@ describe("Test Infrastructure - Provider Integration", () => {
 });
 
 describe("Test Infrastructure - MSW Handlers", () => {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports
+  let handlers: typeof import("./mocks/handlers").handlers;
+
+  beforeEach(async () => {
+    const mocks = await import("./mocks/handlers");
+    handlers = mocks.handlers;
+  });
 
   it("should export an array of MSW handlers", () => {
     expect(handlers).toBeDefined();

@@ -78,6 +78,34 @@ class UserRepository:
         await self._cache_user(user)
         return copy.deepcopy(user)
 
+    async def get_contact_details(self, user_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        """Read display contacts from the user cache, batching only uncached IDs."""
+        ids = [user_id for user_id in dict.fromkeys(user_ids) if user_id]
+        contacts = {}
+        missing = []
+        def contact(user):
+            return {key: user[key] for key in ('id', 'email', 'preferred_username') if key in user}
+        for user_id in ids:
+            cached = self._get_cached_user_by_id(user_id)
+            if cached is None:
+                missing.append(user_id)
+            else:
+                contacts[user_id] = contact(cached)
+        for start in range(0, len(missing), 100):
+            parameters = [{"name": f"@id_{index}", "value": user_id}
+                          for index, user_id in enumerate(missing[start:start + 100])]
+            placeholders = ", ".join(parameter['name'] for parameter in parameters)
+            iterator = self.container.query_items(
+                query=f"SELECT * FROM c WHERE c.type = 'user' AND c.id IN ({placeholders})",
+                parameters=parameters,
+            )
+            users = [user async for user in iterator]
+            # Cache only authoritative full documents, never contact projections.
+            for offset in range(0, len(users), 10):
+                await asyncio.gather(*(self._cache_user(user) for user in users[offset:offset + 10]))
+            contacts.update({user['id']: contact(user) for user in users})
+        return contacts
+
     async def get_by_entra_identity(
         self,
         *,

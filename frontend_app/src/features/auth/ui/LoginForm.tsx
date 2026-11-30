@@ -2,9 +2,9 @@ import { InteractionStatus } from "@azure/msal-browser";
 import { startTransition, useMemo, useState } from "react";
 import { useRouter } from "@tanstack/react-router";
 
-import { useAuthActions } from "../hooks/useAuthActions";
 import { getRedirectPathFromSearch } from "../lib/navigation";
 import { MicrosoftLoginButton } from "./MicrosoftLoginButton";
+import { useAuthActions } from "@/shared/session/hooks/useAuthActions";
 import { Button } from "@/components/ui/button";
 import {
   Card,

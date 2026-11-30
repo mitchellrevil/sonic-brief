@@ -1,5 +1,6 @@
 import React from "react";
 import { Loader2 } from "lucide-react";
+import { useReprocessJobMutation } from "../data/commands/reprocess";
 import type { ReprocessRequest } from "@/types/api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,8 +21,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { useToast } from "@/components/ui/use-toast";
-import { useReprocessJobMutation } from "@/features/recordings/data/queries";
 import { useTemplates } from "@/shared/data/templates";
 
 const KEEP_CURRENT_RECORDING_TYPE = "__keep_current_recording_type__";
@@ -42,7 +41,6 @@ export function ReprocessAnalysisDialog({
   jobId,
   jobTitle,
 }: ReprocessAnalysisDialogProps) {
-  const { toast } = useToast();
   const [instructions, setInstructions] = React.useState("");
   const [createNewJob, setCreateNewJob] = React.useState(false);
   const [selectedCategoryId, setSelectedCategoryId] = React.useState("");
@@ -107,22 +105,8 @@ export function ReprocessAnalysisDialog({
       setSelectedCategoryId("");
       setSelectedSubcategoryId("");
 
-      // Show success toast
-      toast({
-        title: "Analysis being generated",
-        description: createNewJob
-          ? "A new analysis has been queued and will appear when it is ready."
-          : "Analysis reprocessing has been queued. This may take a few minutes.",
-      });
-    } catch (error) {
-      toast({
-        title: "Error",
-        description:
-          error instanceof Error
-            ? error.message
-            : "Failed to reprocess analysis",
-        variant: "destructive",
-      });
+    } catch {
+      // The command reports the error; retain form inputs for retry.
     }
   };
 

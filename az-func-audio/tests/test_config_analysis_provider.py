@@ -71,7 +71,7 @@ def test_app_config_accepts_chat_completions_provider(monkeypatch):
 
 def test_analysis_provider_protocol_definition():
     """The provider protocol intentionally exposes one operation."""
-    from services.interfaces import AnalysisProvider
+    from analysis.providers import AnalysisProvider
 
     assert issubclass(AnalysisProvider, Protocol)
     assert hasattr(AnalysisProvider, "analyze")
@@ -79,7 +79,7 @@ def test_analysis_provider_protocol_definition():
 
 def test_analysis_provider_protocol_is_runtime_checkable():
     """Verify that AnalysisProvider Protocol uses @runtime_checkable decorator."""
-    from services.interfaces import AnalysisProvider
+    from analysis.providers import AnalysisProvider
 
     # Check if runtime_checkable was applied
     assert hasattr(AnalysisProvider, "_is_runtime_protocol")
@@ -88,7 +88,7 @@ def test_analysis_provider_protocol_is_runtime_checkable():
 
 def test_analysis_provider_protocol_method_signatures():
     """Providers receive a single resolved request object."""
-    from services.interfaces import AnalysisProvider
+    from analysis.providers import AnalysisProvider
     import inspect
 
     signature = inspect.signature(AnalysisProvider.analyze)

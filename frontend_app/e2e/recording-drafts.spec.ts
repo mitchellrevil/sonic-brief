@@ -4,14 +4,15 @@ test("draft replacement commits atomically and rolls back failed writes", async 
   await page.route("**/__storage-test", (route) => route.fulfill({ contentType: "text/html", body: "<html><body>Draft storage test</body></html>" }));
   await page.goto("/__storage-test");
   const result = await page.evaluate(async () => {
-    const moduleUrl = "/src/lib/draft-storage.ts";
-    const { saveDraftRecording, getDraftRecording } = await import(moduleUrl);
+    const moduleUrl = "/e2e/harness/recording-storage.ts";
+    const { saveDraftRecording, getDraftRecording, signIn } = await import(moduleUrl);
+    signIn("draft-test-user");
     const draft = { categoryId: "category", subcategoryId: "template", categoryName: "Category", subcategoryName: "Template", audioBlob: new Blob(["original"], { type: "audio/mp4" }), duration: 10 };
     await saveDraftRecording(draft);
     const originalPut = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args) {
       const request = originalPut.apply(this, args);
-      this.transaction.abort();
+      if (this.name === "recordings") this.transaction.abort();
       return request;
     };
     let rejected = false;

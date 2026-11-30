@@ -154,6 +154,10 @@ class PromptCatalog:
         existing = await self.store.get_folder(folder_id)
         if not existing:
             raise ResourceNotFoundError("Prompt folder", folder_id)
+        if existing.get("parent_id") is None and not (
+            self.permission_service.can_manage_business_units(current_user)
+        ):
+            raise self._forbidden("Only admins can delete top-level prompt folders")
         await self._require_folder_edit(existing, current_user)
         try:
             await self.store.delete_folder_and_templates(
@@ -240,6 +244,7 @@ class PromptCatalog:
             prompt_metadata=self._metadata_dict(request.prompt_metadata),
             recording_disclaimer_enabled=request.recording_disclaimer_enabled,
             recording_disclaimer=request.recording_disclaimer,
+            transcription_phrases=request.transcription_phrases,
         )
         await self._create_version_snapshot(
             template=created,
@@ -544,6 +549,7 @@ class PromptCatalog:
             ("Speaker identification", "speaker_identification_enabled"),
             ("Recording disclaimer enabled", "recording_disclaimer_enabled"),
             ("Recording disclaimer", "recording_disclaimer"),
+            ("Transcription vocabulary", "transcription_phrases"),
         ):
             value = snapshot.get(field_name)
             sections.append(f"{label}: {value if value is not None else 'Default'}")
@@ -684,6 +690,11 @@ class PromptCatalog:
             change_reason=reason or "Restore requested",
         )
         restored = copy.deepcopy(target.get("snapshot") or {})
+        # Version restoration rolls back template content, not its current scope.
+        # Keeping these fields from the authorized current template prevents a
+        # historical snapshot from moving the template across business units.
+        restored["folder_id"] = current.get("folder_id")
+        restored["business_unit_id"] = current.get("business_unit_id")
         restored["id"] = template_id
         restored["updated_at"] = self._now_ms()
         restored.setdefault("created_at", current.get("created_at", restored["updated_at"]))

@@ -94,6 +94,10 @@ describe("uploadFile cancellation", () => {
 
   it("persists the Teams event identity through direct upload completion", async () => {
     mocks.blobUpload.mockResolvedValueOnce({});
+    mocks.httpPost.mockResolvedValueOnce({ data: {
+      sas_url: "https://storage.example/recordings/clip.wav?sas=token",
+      blob_url: "https://storage.example/recordings/clip.wav", filename: "clip.wav",
+    } }).mockResolvedValueOnce({ data: { job_id: "teams-job" } });
     await uploadFile(new File(["WEBVTT"], "meeting.vtt", { type: "text/vtt" }), "category-1", "template-1", undefined, undefined, { teams_event_id: "event-1" });
     expect(mocks.httpPost.mock.calls[1][1]).toMatchObject({ teams_event_id: "event-1" });
   });

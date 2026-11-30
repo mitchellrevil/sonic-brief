@@ -11,6 +11,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from azure.cosmos.exceptions import CosmosHttpResponseError
+from jwt.exceptions import PyJWKClientConnectionError, PyJWKClientError
+
+from app.core.errors.domain import ApplicationError
 
 from app.core.auth import (
     clear_resolved_auth_user_cache,
@@ -18,6 +21,7 @@ from app.core.auth import (
     get_current_user,
     get_current_user_sse,
 )
+from app.services.auth.identity_service import _get_entra_validator
 
 
 # Mark all tests as unit tests
@@ -27,8 +31,10 @@ VALID_HS_TOKEN = "eyJhbGciOiJIUzI1NiJ9.e30."
 VALID_RS_TOKEN = "eyJhbGciOiJSUzI1NiJ9.e30."
 
 
-# =====================================================================# FIXTURES
-# =====================================================================
+# ============================================================================
+# FIXTURES
+# ============================================================================
+
 @pytest.fixture
 def mock_request():
     """Create a mock Request object."""
@@ -77,9 +83,11 @@ def mock_user_repository():
 
 @pytest.fixture(autouse=True)
 async def clear_auth_cache():
+    _get_entra_validator.cache_clear()
     await clear_resolved_auth_user_cache()
     yield
     await clear_resolved_auth_user_cache()
+    _get_entra_validator.cache_clear()
 
 
 def create_user(
@@ -109,8 +117,36 @@ def create_jwt_payload(
     }
 
 
-# =====================================================================# TEST: get_current_user - Token Decoding
-# =====================================================================
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key_error,expected_status", [
+    (PyJWKClientError("No matching signing key: attacker-controlled-kid"), 401),
+    (PyJWKClientConnectionError("JWKS timed out"), 503),
+])
+async def test_signing_key_errors_preserve_authentication_and_unavailable_responses(
+    mock_request, mock_credentials, mock_user_repository, mock_config, key_error, expected_status,
+):
+    mock_credentials.credentials = VALID_RS_TOKEN
+    mock_config.microsoft_client_id = "client-123"
+    mock_config.microsoft_tenant_id = "tenant-123"
+    mock_config.entra_api_scope = "api://sonic-brief/access_as_user"
+    mock_config.microsoft_jwks_timeout_seconds = 2.5
+    validator = MagicMock()
+    validator.validate_access_token.side_effect = key_error
+    with patch("app.services.auth.identity_service.MicrosoftTokenValidator", return_value=validator):
+        with pytest.raises((HTTPException, ApplicationError)) as error:
+            await get_current_user(mock_request, mock_credentials, mock_user_repository, mock_config)
+    assert error.value.status_code == expected_status
+    if expected_status == 401:
+        assert error.value.detail == "Invalid token: signing key could not be verified"
+        assert "attacker-controlled-kid" not in error.value.detail
+        assert VALID_RS_TOKEN not in error.value.detail
+    mock_user_repository.get_by_entra_identity.assert_not_called()
+
+
+# ============================================================================
+# TEST: get_current_user - Token Decoding
+# ============================================================================
+
 class TestGetCurrentUserTokenDecoding:
     """Tests for token decoding in get_current_user."""
     
@@ -153,8 +189,10 @@ class TestGetCurrentUserTokenDecoding:
             assert "missing subject/email" in exc_info.value.detail
 
 
-# =====================================================================# TEST: get_current_user - User Lookup
-# =====================================================================
+# ============================================================================
+# TEST: get_current_user - User Lookup
+# ============================================================================
+
 class TestGetCurrentUserLookup:
     """Tests for user lookup in get_current_user."""
     
@@ -293,7 +331,7 @@ class TestGetCurrentUserLookup:
         mock_credentials.credentials = VALID_RS_TOKEN
         mock_config.microsoft_client_id = "client-123"
         mock_config.microsoft_tenant_id = "tenant-123"
-        mock_config.entra_api_scope = "api://community-brief/access_as_user"
+        mock_config.entra_api_scope = "api://sonic-brief/access_as_user"
         mock_config.microsoft_jwks_timeout_seconds = 2.5
         linked_user = create_user(user_id="entra_user", email="entra@example.com")
         mock_user_repository.get_by_entra_identity.return_value = linked_user
@@ -319,8 +357,8 @@ class TestGetCurrentUserLookup:
         assert result["auth_source"] == "entra"
         validator_class.assert_called_once_with(
             tenant_id="tenant-123",
-            client_id="api://community-brief",
-            audiences=["api://community-brief", "client-123", "api://client-123"],
+            client_id="api://sonic-brief",
+            audiences=["api://sonic-brief", "client-123", "api://client-123"],
             required_scopes=["access_as_user"],
             allowed_client_ids=["client-123"],
             jwks_timeout_seconds=2.5,
@@ -343,7 +381,7 @@ class TestGetCurrentUserLookup:
         mock_credentials.credentials = VALID_RS_TOKEN
         mock_config.microsoft_client_id = "client-123"
         mock_config.microsoft_tenant_id = "tenant-123"
-        mock_config.entra_api_scope = "api://community-brief/access_as_user"
+        mock_config.entra_api_scope = "api://sonic-brief/access_as_user"
         mock_config.microsoft_jwks_timeout_seconds = 2.5
         mock_user_repository.get_by_entra_identity.return_value = None
         mock_user_repository.get_by_email.return_value = create_user(
@@ -468,8 +506,10 @@ class TestGetCurrentUserCrossRequestCaching:
         assert mock_user_repository.get_by_id.await_count == 2
 
 
-# =====================================================================# TEST: get_current_user - Caching
-# =====================================================================
+# ============================================================================
+# TEST: get_current_user - Caching
+# ============================================================================
+
 class TestGetCurrentUserCaching:
     """Tests for user caching in get_current_user."""
     
@@ -511,8 +551,10 @@ class TestGetCurrentUserCaching:
             assert mock_request.state.current_user is not None
 
 
-# =====================================================================# TEST: get_current_user - Error Handling
-# =====================================================================
+# ============================================================================
+# TEST: get_current_user - Error Handling
+# ============================================================================
+
 class TestGetCurrentUserErrorHandling:
     """Tests for error handling in get_current_user."""
     
@@ -520,7 +562,7 @@ class TestGetCurrentUserErrorHandling:
     async def test_handles_persistence_error(
         self, mock_request, mock_credentials, mock_user_repository
     ):
-        """Given Cosmos persistence error, when authenticating, then raises 401."""
+        """A persistence outage remains a service failure during authentication."""
         mock_user_repository.get_by_id.side_effect = CosmosHttpResponseError(
             status_code=503,
             message="Service unavailable"
@@ -536,8 +578,8 @@ class TestGetCurrentUserErrorHandling:
                     mock_user_repository
                 )
             
-            assert exc_info.value.status_code == 401
-            assert "Authentication service unavailable" in exc_info.value.detail
+            assert exc_info.value.status_code == 503
+            assert exc_info.value.detail == "Authentication service unavailable"
     
     @pytest.mark.asyncio
     async def test_handles_unexpected_error(
@@ -557,8 +599,10 @@ class TestGetCurrentUserErrorHandling:
                 )
 
 
-# =====================================================================# TEST: get_current_user_sse - Token Sources
-# =====================================================================
+# ============================================================================
+# TEST: get_current_user_sse - Token Sources
+# ============================================================================
+
 class TestGetCurrentUserSseTokenSources:
     """Tests for token source handling in get_current_user_sse."""
     
@@ -621,8 +665,10 @@ class TestGetCurrentUserSseTokenSources:
         assert "Missing authentication token" in exc_info.value.detail
 
 
-# =====================================================================# TEST: get_current_user_sse - User Lookup
-# =====================================================================
+# ============================================================================
+# TEST: get_current_user_sse - User Lookup
+# ============================================================================
+
 class TestGetCurrentUserSseLookup:
     """Tests for user lookup in get_current_user_sse."""
     
@@ -669,8 +715,10 @@ class TestGetCurrentUserSseLookup:
             assert "User not found" in exc_info.value.detail
 
 
-# =====================================================================# TEST: get_current_user_sse - Error Handling
-# =====================================================================
+# ============================================================================
+# TEST: get_current_user_sse - Error Handling
+# ============================================================================
+
 class TestGetCurrentUserSseErrorHandling:
     """Tests for error handling in get_current_user_sse."""
     
@@ -699,7 +747,7 @@ class TestGetCurrentUserSseErrorHandling:
     async def test_handles_persistence_error(
         self, mock_request, mock_user_repository, mock_config
     ):
-        """Given Cosmos persistence error, when authenticating SSE, then raises 401."""
+        """An SSE authentication lookup preserves a persistence outage as 503."""
         mock_user_repository.get_by_id.side_effect = CosmosHttpResponseError(
             status_code=503,
             message="Service unavailable"
@@ -716,8 +764,8 @@ class TestGetCurrentUserSseErrorHandling:
                     config=mock_config,
                 )
             
-            assert exc_info.value.status_code == 401
-            assert "Authentication service unavailable" in exc_info.value.detail
+            assert exc_info.value.status_code == 503
+            assert exc_info.value.detail == "Authentication service unavailable"
     
     @pytest.mark.asyncio
     async def test_handles_unexpected_error(

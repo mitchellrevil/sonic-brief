@@ -2,16 +2,16 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import httpx
+import httpx2 as httpx
 from openai import OpenAI
 import pytest
 
-from services.analysis_service import AnalysisService
-from services.analysis_providers.responses_provider import ResponsesProvider
-from services.analysis_providers.chat_completions_provider import (
+from analysis.model_client import AnalysisModelClient
+from analysis.providers.responses import ResponsesProvider
+from analysis.providers.chat_completions import (
     ChatCompletionsProvider,
 )
-from services.model_options import resolve_model_options
+from analysis.model_options import resolve_model_options
 
 
 @pytest.mark.parametrize(
@@ -67,7 +67,7 @@ def test_new_arguments_reach_real_sdk_http_body(provider_name, provider_type):
     config = SimpleNamespace(
         default_analysis_provider=provider_name, azure_openai_deployment="default"
     )
-    service = AnalysisService(
+    service = AnalysisModelClient(
         config, provider_registry={provider_name: lambda **_: provider}
     )
     arguments = (
@@ -127,7 +127,7 @@ def test_nested_override_takes_precedence_over_legacy_default_alias():
     "field", ["input", "model", "api_key", "extra_body", "stream", "tools"]
 )
 def test_invalid_runtime_catalogue_cannot_override_owned_fields(field):
-    with pytest.raises(ValueError, match="managed by Community Brief"):
+    with pytest.raises(ValueError, match="managed by Sonic"):
         resolve_model_options({"request_defaults": {field: "override"}}, {})
 
 
@@ -149,7 +149,7 @@ def test_structured_review_uses_selected_deployment_and_arguments(
     monkeypatch, provider_name, class_name
 ):
     import agent_framework.openai as clients
-    from agent.client import build_template_agents
+    from analysis.structured_review.client import build_template_agents
 
     client = Mock()
     factory = Mock(return_value=client)
