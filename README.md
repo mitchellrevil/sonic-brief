@@ -55,19 +55,6 @@ Find recordings in one library, filter by date or status, and open completed job
 <p align="center"><img src="docs/images/03-record-mobile.png" alt="Mobile recording screen with microphone controls, talking points, and a large start button" width="320"></p>
 </details>
 
-## What you can do
-
-|     | Capability                  | What it provides                                                                                                                         |
-| --- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| 🎙️  | **Record and upload**       | Browser recording and media/document upload workflows.                                                                                   |
-| 📝  | **Transcribe and analyse**  | Asynchronous processing with Azure AI Speech and configured AI deployments.                                                              |
-| 🧩  | **Reuse templates**         | Service areas, meeting types, talking points, and configurable analysis prompts.                                                         |
-| 📱  | **Work on the move**        | Responsive screens and an installable progressive web app.                                                                               |
-| 📴  | **Prepare for offline use** | Account-specific cached templates, local drafts, and queued uploads. Sign in and sync online first; cloud processing needs connectivity. |
-| 🤝  | **Collaborate**             | File sharing, business-unit membership, and role-based access.                                                                           |
-| 📊  | **Manage the workspace**    | Analytics, template management, and administration for permitted roles.                                                                  |
-| 💬  | **Import from Teams**       | Optional transcript and recording import, subject to Graph permissions and tenant policy.                                                |
-
 ## Documentation
 
 | I want to…                                 | Read                                                                                    |
