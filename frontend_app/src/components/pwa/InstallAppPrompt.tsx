@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Download, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { captureException, exposeFeature, featureEvent } from "@/lib/telemetry";
 import {
   Dialog,
   DialogContent,
@@ -9,13 +10,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  beginInstallAction,
   clearInstallPrompt,
   getInstallPrompt,
   subscribeToInstallPrompt,
 } from "@/lib/pwa-install";
 
-const DISMISSED_KEY = "community-install-guidance-dismissed";
-const INSTALLED_KEY = "community-pwa-installed";
+const DISMISSED_KEY = "sonic-install-guidance-dismissed";
+const INSTALLED_KEY = "sonic-pwa-installed";
 const isInstalled = () =>
   window.matchMedia("(display-mode: standalone)").matches ||
   Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
@@ -68,20 +70,28 @@ export function InstallAppPrompt() {
       media.removeEventListener("change", onDisplayChange);
     };
   }, []);
+  useEffect(() => {
+    if (!installed && !dismissed && installEvent) exposeFeature("pwa_install");
+  }, [installed, dismissed, installEvent]);
   if (installed || dismissed) return null;
   const install = async () => {
     if (!installEvent) {
       setShowHelp(true);
       return;
     }
+    const actionId = beginInstallAction();
     try {
       await installEvent.prompt();
       const choice = await installEvent.userChoice;
       if (choice.outcome === "accepted") {
         rememberInstallation();
         setInstalled(true);
+      } else {
+        featureEvent("pwa_install", "cancelled", {}, actionId);
       }
-    } catch {
+    } catch (error) {
+      featureEvent("pwa_install", "failed", {}, actionId);
+      captureException(error, { action_id: actionId });
       setShowHelp(true);
     } finally {
       clearInstallPrompt();
@@ -98,7 +108,7 @@ export function InstallAppPrompt() {
   return (
     <>
       <aside
-        aria-label="Install Community Brief"
+        aria-label="Install Sonic Brief"
         className="bg-primary/5 border-primary/20 container mx-auto my-3 flex w-[calc(100%-2rem)] items-center gap-3 rounded-lg border px-3 py-2 shadow-sm"
       >
         <span className="bg-primary/10 text-primary inline-flex size-8 shrink-0 items-center justify-center rounded-md">
@@ -123,7 +133,7 @@ export function InstallAppPrompt() {
       <Dialog open={showHelp} onOpenChange={setShowHelp}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Install Community Brief</DialogTitle>
+            <DialogTitle>Install Sonic Brief</DialogTitle>
             <DialogDescription>
               Add the app to your home screen or desktop for easy access to
               recordings.
@@ -131,7 +141,7 @@ export function InstallAppPrompt() {
           </DialogHeader>
           <ul className="list-disc space-y-2 pl-5 text-sm leading-relaxed">
             <li>
-              <strong>iPhone or iPad:</strong> open Community Brief in Safari, open
+              <strong>iPhone or iPad:</strong> open Sonic Brief in Safari, open
               Share, then choose Add to Home Screen. Enable Open as Web App if
               shown, then tap Add.
             </li>
@@ -147,7 +157,7 @@ export function InstallAppPrompt() {
           </ul>
           <p className="text-muted-foreground text-sm leading-relaxed">
             If your browser or organisation does not offer installation, you can
-            keep using Community Brief in a browser tab. Installation alone does not
+            keep using Sonic Brief in a browser tab. Installation alone does not
             download your templates: sign in and prepare the app online before
             going offline. Sign-in, uploading, transcription and analysis
             require internet access.

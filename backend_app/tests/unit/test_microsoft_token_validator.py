@@ -16,8 +16,7 @@ def test_validator_configures_jwks_timeout() -> None:
 
     mock_jwk_client.assert_called_once_with(
         MicrosoftTokenValidator.JWKS_URI,
-        cache_keys=True,
-        max_cached_keys=16,
+        cache_keys=False,
         cache_jwk_set=True,
         lifespan=3600,
         timeout=7.5,

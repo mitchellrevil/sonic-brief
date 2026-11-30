@@ -1,3 +1,11 @@
+engineStrict: true
+
+# Transitive security fixes pending upstream dependency updates.
+overrides:
+  esbuild: 0.28.2
+  # Mammoth's CLI still uses argparse's legacy camelCase aliases, retained in v2.
+  'mammoth>argparse': 2.0.1
+
 allowBuilds:
   esbuild: true
   msw: true

@@ -97,6 +97,18 @@ async def update_user(
     return await workflow_service.update_user(user_id=user_id, update_request=update_request)
 
 
+@router.post(
+    "/auth/users/{user_id}/editor-usage-agreement/reset",
+    status_code=status.HTTP_200_OK,
+)
+async def reset_editor_usage_agreement(
+    user_id: str,
+    current_user: dict[str, Any] = Depends(require_admin),
+    workflow_service: UserWorkflowService = Depends(get_user_workflow_service),
+) -> dict[str, Any]:
+    return await workflow_service.reset_editor_usage_agreement(user_id=user_id)
+
+
 @router.patch("/auth/users/{user_id}/password")
 async def change_user_password(
     user_id: str,
@@ -128,6 +140,16 @@ async def self_assign_to_business_units(
 ) -> dict[str, Any]:
     return await workflow_service.self_assign_to_business_units(
         payload=payload,
+        current_user=current_user,
+    )
+
+
+@router.post("/users/me/editor-usage-agreement", status_code=status.HTTP_200_OK)
+async def acknowledge_editor_usage_agreement(
+    current_user: dict[str, Any] = Depends(require_editor),
+    workflow_service: UserWorkflowService = Depends(get_user_workflow_service),
+) -> dict[str, Any]:
+    return await workflow_service.acknowledge_editor_usage_agreement(
         current_user=current_user,
     )
 

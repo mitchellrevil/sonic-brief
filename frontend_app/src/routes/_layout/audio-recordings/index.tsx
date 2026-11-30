@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import type { AudioListValues } from "@/shared/schema/audio-list.schema";
-import { AudioRecordingsPage } from "@/features/recordings/ui/AudioRecordingsPage";
+import { AudioRecordingsPage } from "@/workflows/recording-library/ui/AudioRecordingsPage";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { PermissionLevel } from "@/types/permissions";
 import { MotionDiv } from "@/components/ui/motion";
@@ -11,7 +11,7 @@ const audioRecordingsSearchSchema = z.object({
   page: z.number().min(1).optional().default(1),
   per_page: z.number().min(1).max(100).optional().default(12),
   search: z.string().optional(),
-  status: z.enum(["all", "uploaded", "processing", "completed", "failed"]).optional().default("all"),
+  status: z.enum(["all", "queued", "uploaded", "processing", "completed", "failed"]).optional().default("all"),
   created_at: z.string().optional(),
   created_at_start: z.string().optional(),
   created_at_end: z.string().optional(),

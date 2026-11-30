@@ -1,10 +1,20 @@
 import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { usersKeys } from "./keys";
 import type { PaginatedUsersResponse } from "@/features/users/data/api";
 import {
   fetchAllUsers,
   fetchAllUsersPaginated,
   fetchSupportContacts,
+  fetchUserById,
 } from "@/features/users/data/api";
+
+export function getUserQuery(userId: string) {
+  return queryOptions({
+    queryKey: usersKeys.user(userId),
+    queryFn: () => fetchUserById(userId),
+    enabled: !!userId,
+  });
+}
 
 export function getUsersInfiniteQuery(pageSize: number = 50) {
   return infiniteQueryOptions({

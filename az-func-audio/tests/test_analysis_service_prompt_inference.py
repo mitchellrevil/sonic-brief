@@ -8,7 +8,7 @@ to the analysis service and verify they are correctly passed to the provider.
 import pytest
 from unittest.mock import Mock
 
-from services.analysis_service import AnalysisService, AnalysisServiceError
+from analysis.model_client import AnalysisModelClient, ModelRequestError
 
 
 # ============================================================================
@@ -24,7 +24,7 @@ def test_analyze_conversation_parses_nested_output_structure(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -45,14 +45,14 @@ def test_analyze_conversation_raises_error_on_empty_output(
     )
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
     )
 
     with pytest.raises(
-        AnalysisServiceError, match="Missing text output in response from OpenAI"
+        ModelRequestError, match="Missing text output in response from OpenAI"
     ):
         svc.analyze_conversation("Test conversation", None)
 
@@ -65,7 +65,7 @@ def test_analyze_conversation_handles_multiple_content_items(
     mock_provider.analyze.return_value = "Part 1\n\nPart 2"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -84,7 +84,7 @@ def test_analyze_conversation_skips_non_text_content_types(
     mock_provider.analyze.return_value = "Analysis text"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -108,7 +108,7 @@ def test_analyze_conversation_accepts_inference_parameters(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -138,7 +138,7 @@ def test_analyze_conversation_uses_provided_model(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -159,7 +159,7 @@ def test_analyze_conversation_uses_provided_reasoning(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -184,7 +184,7 @@ def test_analyze_conversation_falls_back_to_config_when_no_params(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -210,7 +210,7 @@ def test_analyze_conversation_overrides_config_with_explicit_params(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -238,7 +238,7 @@ def test_analyze_conversation_disables_reasoning_when_none(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -269,7 +269,7 @@ def test_analyze_conversation_accepts_verbosity_parameter(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -293,7 +293,7 @@ def test_analyze_conversation_applies_verbosity_to_responses_api(
     mock_provider.analyze.return_value = "Detailed analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -317,7 +317,7 @@ def test_analyze_conversation_omits_verbosity_when_not_provided(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -343,7 +343,7 @@ def test_verbosity_not_sent_to_incapable_model(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -368,7 +368,7 @@ def test_verbosity_sent_to_capable_model(monkeypatch, app_config, mock_credentia
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -403,7 +403,7 @@ def test_reasoning_not_sent_to_incapable_model(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -428,7 +428,7 @@ def test_reasoning_sent_to_capable_model(monkeypatch, app_config, mock_credentia
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},
@@ -452,7 +452,7 @@ def test_explicit_reasoning_not_sent_to_incapable_model(
     mock_provider.analyze.return_value = "Analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    svc = AnalysisService(
+    svc = AnalysisModelClient(
         config=app_config,
         credential=mock_credential,
         provider_registry={"responses": provider_class},

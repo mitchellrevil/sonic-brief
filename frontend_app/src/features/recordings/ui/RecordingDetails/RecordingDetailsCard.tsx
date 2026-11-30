@@ -1,6 +1,6 @@
 import { memo } from "react";
-import { Calendar, Clock, FileAudio, Hash, Tag } from "lucide-react";
-import type { RecordingSummary } from "../../data/file-entry";
+import { Calendar, Clock, Files, Hash, Info, Tag } from "lucide-react";
+import type { RecordingSummary } from "../../data/summary";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { MotionDiv } from "@/components/ui/motion";
@@ -11,6 +11,7 @@ import { fadeInUp } from "@/lib/motion";
 interface RecordingDetailsCardProps {
   recording: RecordingSummary & { duration?: number; tags?: Array<string> };
   idLabel?: string;
+  sourceCount?: number;
   categoryDisplay: string;
   subcategoryDisplay?: string | null;
   durationSeconds?: number | undefined;
@@ -24,6 +25,7 @@ interface RecordingDetailsCardProps {
 export const RecordingDetailsCard = memo(function RecordingDetailsCardView({
   recording,
   idLabel = "Job ID",
+  sourceCount = 0,
   categoryDisplay,
   subcategoryDisplay,
   durationSeconds,
@@ -67,12 +69,12 @@ export const RecordingDetailsCard = memo(function RecordingDetailsCardView({
       label: "Created",
       value: formatDate(recording.created_at),
     },
-    {
+    ...(sourceCount > 1 ? [{ icon: Files, label: "Source files", value: String(sourceCount) }] : []),
+    ...(resolvedDuration !== undefined ? [{
       icon: Clock,
       label: "Duration",
-      // Prefer provided durationSeconds prop, then backend-provided audio_duration_seconds
       value: formatDuration(resolvedDuration),
-    },
+    }] : []),
     {
       icon: Tag,
       label: "Prompt",
@@ -95,10 +97,10 @@ export const RecordingDetailsCard = memo(function RecordingDetailsCardView({
           <CardTitle
             className={`${isTinyScreen ? "text-xs" : "xs:text-base text-sm sm:text-lg"} xs:gap-2 flex items-center gap-1.5`}
           >
-            <FileAudio
+            <Info
               className={`${isTinyScreen ? "h-3.5 w-3.5" : "xs:h-5 xs:w-5 h-4 w-4"} text-primary flex-shrink-0`}
             />
-            <span className="truncate">Recording Details</span>
+            <span className="truncate">File details</span>
           </CardTitle>
         </CardHeader>
         <CardContent className="xs:space-y-3 xs:px-4 space-y-2 px-2 sm:px-6">

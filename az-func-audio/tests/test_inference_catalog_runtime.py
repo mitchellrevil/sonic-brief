@@ -2,9 +2,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from agent.activation import should_use_template_agent_workflow
-from services.analysis_workflow import get_prompt_inference_settings
-from services.cosmos_service import CosmosService, CosmosServiceError
+from analysis.structured_review import should_use_template_agent_workflow
+from analysis.templates import get_prompt_inference_settings
+from core.errors import CosmosServiceError
+from storage.job_store import JobStore
 
 
 class FakeLogger:
@@ -90,7 +91,7 @@ class FakeCatalogContainer:
 
 
 def test_catalog_failure_blocks_analysis_even_after_successful_read():
-    service = CosmosService.__new__(CosmosService)
+    service = JobStore.__new__(JobStore)
     service.prompts_container = FakeCatalogContainer(FakeCosmos({}).catalog)
 
     service.get_inference_catalog()
@@ -101,7 +102,7 @@ def test_catalog_failure_blocks_analysis_even_after_successful_read():
 
 
 def test_catalog_fails_without_valid_catalog():
-    service = CosmosService.__new__(CosmosService)
+    service = JobStore.__new__(JobStore)
     service.prompts_container = FakeCatalogContainer(ValueError("missing"))
 
     with pytest.raises(CosmosServiceError, match="analysis cannot start"):
@@ -109,7 +110,7 @@ def test_catalog_fails_without_valid_catalog():
 
 
 def test_warm_worker_reads_retirement_before_next_job():
-    service = CosmosService.__new__(CosmosService)
+    service = JobStore.__new__(JobStore)
     service.prompts_container = FakeCatalogContainer(FakeCosmos({}).catalog)
     assert service.get_inference_catalog()["models"][0]["status"] == "active"
     service.prompts_container.value = FakeCosmos({}, model_status="retired").catalog

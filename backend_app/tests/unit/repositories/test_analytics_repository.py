@@ -1,3 +1,4 @@
+from app.repositories.activity import ActivityRepository
 from unittest.mock import MagicMock
 
 import pytest
@@ -8,7 +9,6 @@ from app.repositories.analytics import (
     AnalyticsPromptExportRepository,
     AnalyticsPromptRepository,
     AnalyticsReadRepository,
-    AnalyticsSessionRepository,
     AnalyticsUserCountRepository,
 )
 
@@ -21,10 +21,6 @@ def _async_items(items):
     return iterator()
 
 
-def _repository_with_container(container):
-    cosmos = MagicMock()
-    cosmos.get_container.return_value = container
-    return AnalyticsSessionRepository(cosmos)
 
 
 def _read_repository_with_container(container):
@@ -72,60 +68,12 @@ def test_read_repository_propagates_unexpected_container_failure():
         AnalyticsReadRepository(cosmos).is_available()
 
 
-@pytest.mark.asyncio
-async def test_list_user_sessions_queries_session_documents_for_user():
-    container = MagicMock()
-    container.query_items.return_value = _async_items([{"id": "session-1"}])
-
-    result = await _repository_with_container(container).list_user_sessions("user-1")
-
-    assert result == [{"id": "session-1"}]
-    call_kwargs = container.query_items.call_args.kwargs
-    assert "c.type = 'session'" in call_kwargs["query"]
-    assert call_kwargs["parameters"] == [{"name": "@user_id", "value": "user-1"}]
 
 
-@pytest.mark.asyncio
-async def test_list_recent_sessions_adds_optional_user_filter():
-    container = MagicMock()
-    container.query_items.return_value = _async_items([])
-
-    await _repository_with_container(container).list_recent_sessions(
-        start_time_iso="2024-01-01T00:00:00+00:00",
-        user_id="user-1",
-    )
-
-    call_kwargs = container.query_items.call_args.kwargs
-    assert "c.user_id = @user_id" in call_kwargs["query"]
-    assert call_kwargs["parameters"] == [
-        {"name": "@start_time", "value": "2024-01-01T00:00:00+00:00"},
-        {"name": "@user_id", "value": "user-1"},
-    ]
 
 
-@pytest.mark.asyncio
-async def test_get_session_by_partition_returns_none_when_missing():
-    container = MagicMock()
-    container.read_item.side_effect = CosmosResourceNotFoundError(message="missing")
-
-    result = await _repository_with_container(container).get_session_by_partition(
-        "session-1",
-        "user-1",
-    )
-
-    assert result is None
 
 
-@pytest.mark.asyncio
-async def test_get_session_by_partition_propagates_unexpected_read_errors():
-    container = MagicMock()
-    container.read_item.side_effect = RuntimeError("storage failed")
-
-    with pytest.raises(RuntimeError, match="storage failed"):
-        await _repository_with_container(container).get_session_by_partition(
-            "session-1",
-            "user-1",
-        )
 
 
 @pytest.mark.asyncio
@@ -258,6 +206,9 @@ async def test_list_system_analytics_records_filters_window_without_categories()
     assert result == [{"id": "analytics-1"}]
     call_kwargs = container.query_items.call_args.kwargs
     assert "c.timestamp >= @start" in call_kwargs["query"]
+    assert call_kwargs["max_item_count"] == 1000
+    assert call_kwargs["query"].startswith("SELECT * FROM c")
+    assert "c.created_at" in call_kwargs["query"]
     assert "prompt_category_id IN" not in call_kwargs["query"]
     assert call_kwargs["parameters"] == [
         {"name": "@start", "value": "2024-01-01T00:00:00+00:00"},
@@ -324,21 +275,41 @@ async def test_list_prompt_usage_records_empty_prompt_categories_skips_query():
 
 
 @pytest.mark.asyncio
-async def test_get_category_names_queries_each_unique_category_once():
+async def test_get_category_names_batches_unique_ids_and_preserves_missing_name_fallback():
     container = MagicMock()
-    container.query_items.side_effect = [
-        _async_items([{"id": "cat-a", "name": "Category A"}]),
-        _async_items([{"id": "cat-b", "name": "Category B"}]),
-    ]
+    container.query_items.return_value = _async_items([
+        {"id": "cat-b"}, {"id": "cat-a", "name": "Archived category"},
+    ])
 
     result = await _prompt_repository_with_container(container).get_category_names(
-        ["cat-a", "cat-a", "cat-b"]
+        ["cat-a", "cat-a", "cat-b", "missing", ""]
     )
 
-    assert result == {"cat-a": "Category A", "cat-b": "Category B"}
-    assert container.query_items.call_count == 2
+    assert result == {"cat-a": "Archived category", "cat-b": "cat-b"}
+    assert container.query_items.call_count == 1
     first_call = container.query_items.call_args_list[0].kwargs
-    assert first_call["parameters"] == [{"name": "@cat_id", "value": "cat-a"}]
+    assert [p["value"] for p in first_call["parameters"]] == ["cat-a", "cat-b", "missing"]
+    assert "c.id IN (@id_0, @id_1, @id_2)" in first_call["query"]
+
+
+@pytest.mark.asyncio
+async def test_get_category_names_preserves_all_ids_across_bounded_batches():
+    container = MagicMock()
+    def query_items(*, query, parameters):
+        assert len(parameters) <= 100
+        return _async_items([{"id": p["value"], "name": p["value"]} for p in parameters])
+    container.query_items.side_effect = query_items
+    ids = [f"category-{i}" for i in range(205)]
+    result = await _prompt_repository_with_container(container).get_category_names(ids)
+    assert result == {category_id: category_id for category_id in ids}
+    assert container.query_items.call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_get_category_names_empty_skips_database():
+    container = MagicMock()
+    assert await _prompt_repository_with_container(container).get_category_names([]) == {}
+    container.query_items.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -381,23 +352,6 @@ async def test_get_subcategory_name_map_returns_named_prompts():
     assert "SELECT c.id, c.name" in call_kwargs["query"]
 
 
-@pytest.mark.asyncio
-async def test_list_active_user_ids_since_returns_distinct_user_ids():
-    container = MagicMock()
-    container.query_items.return_value = _async_items([
-        {"user_id": "user-1"},
-        {"user_id": "user-2"},
-        {"other": "ignored"},
-    ])
-
-    result = await _repository_with_container(container).list_active_user_ids_since(
-        "2024-01-01T00:00:00+00:00"
-    )
-
-    assert result == ["user-1", "user-2"]
-    call_kwargs = container.query_items.call_args.kwargs
-    assert "SELECT DISTINCT c.user_id" in call_kwargs["query"]
-    assert call_kwargs["parameters"] == [{"name": "@recent_cutoff", "value": "2024-01-01T00:00:00+00:00"}]
 
 
 @pytest.mark.asyncio

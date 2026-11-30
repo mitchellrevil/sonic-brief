@@ -17,6 +17,7 @@ describe('transformSystemAnalytics', () => {
     expect(out.analytics.records).toEqual([]);
     expect(out.analytics.total_minutes).toBe(0);
     expect(out.analytics.total_jobs).toBe(0);
+    expect(out.analytics.active_users).toBeNull();
   });
 });
 

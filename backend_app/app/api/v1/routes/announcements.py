@@ -40,10 +40,14 @@ async def get_active_announcements(
 @router.get("/{announcement_id}")
 async def get_announcement_by_id(
     announcement_id: str,
-    _current_user: dict[str, Any] = Depends(get_current_user),
+    current_user: dict[str, Any] = Depends(get_current_user),
     announcement_service: AnnouncementServiceInterface = Depends(get_announcement_service),
 ) -> dict[str, Any]:
-    announcement = await announcement_service.get_announcement(announcement_id)
+    announcements = await announcement_service.get_active_announcements_for_user(current_user)
+    announcement = next(
+        (item for item in announcements if item.get("id") == announcement_id),
+        None,
+    )
     return _announcement_response(announcement_id, announcement)
 
 

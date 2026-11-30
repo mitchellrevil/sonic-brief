@@ -5,7 +5,8 @@
  * and validation utilities used across the frontend.
  */
 
-export type FieldType = "text" | "date" | "number" | "markdown" | "checkbox" | "select" | "textarea";
+export type FieldType =
+  "text" | "date" | "number" | "markdown" | "checkbox" | "select" | "textarea";
 
 /**
  * Value type mapping for field types. Use `unknown` for complex fields
@@ -14,8 +15,8 @@ export type FieldType = "text" | "date" | "number" | "markdown" | "checkbox" | "
 export type FieldValueFor<T extends FieldType> = T extends "checkbox"
   ? boolean
   : T extends "number"
-  ? number | ""
-  : string;
+    ? number | ""
+    : string;
 
 export interface FormField<T = unknown> {
   name: string;
@@ -24,6 +25,7 @@ export interface FormField<T = unknown> {
   placeholder?: string;
   description?: string;
   required?: boolean;
+  transcription_hint?: boolean;
   options?: string | Array<string>;
   value?: T;
 }

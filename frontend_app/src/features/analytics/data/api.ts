@@ -1,26 +1,18 @@
-import type { UserAnalytics } from "@/features/users/data/api";
+import type { UserAnalytics } from "@/types/api/user-analytics";
 import type {
-  ActiveUsersResponse,
-  AdminSessionRecord,
-  AdminSessionsResponse,
-  AnalyticsEventRequest,
   AnalyticsRecord,
-  SessionRecord,
   SystemAnalytics,
   UserMinuteRecord,
   UserMinutesResponse,
-  UserSessionDurationResponse,
 } from "@/types/api";
 import { httpClient } from "@/shared/api/client/httpClient";
 import {
-  ACTIVE_USERS_API,
   ANALYTICS_API,
   ANALYTICS_DASHBOARD_API,
   EXPORT_SYSTEM_CSV_API,
   EXPORT_SYSTEM_PROMPTS_CSV_API,
   SYSTEM_ANALYTICS_API,
   USER_ANALYTICS_API,
-  USER_SESSION_DURATION_API,
 } from "@/shared/api/constants";
 
 /**
@@ -57,6 +49,13 @@ import {
 
 import { downloadArrayBuffer } from "@/shared/api/client/fetchClient";
 
+// API responses and cached data may omit individual analytics sections.
+export type UserAnalyticsResponse = Partial<Omit<UserAnalytics, "analytics">> & {
+  analytics?: {
+    [Section in keyof UserAnalytics["analytics"]]?: Partial<UserAnalytics["analytics"][Section]> | null;
+  } | null;
+};
+
 /**
  * Fetches analytics data for a specific user.
  *
@@ -76,13 +75,13 @@ import { downloadArrayBuffer } from "@/shared/api/client/fetchClient";
  * ```
  */
 export async function getUserAnalytics(userId: string, days: number = 30): Promise<UserAnalytics> {
-  const response = await httpClient.get(`${USER_ANALYTICS_API}/${userId}/analytics`, {
+  const response = await httpClient.get<UserAnalyticsResponse>(`${USER_ANALYTICS_API}/${userId}/analytics`, {
     params: { days },
   });
   return normalizeUserAnalytics(response.data, userId, days);
 }
 
-function normalizeUserAnalytics(data: Partial<UserAnalytics> | undefined, userId: string, days: number): UserAnalytics {
+function normalizeUserAnalytics(data: UserAnalyticsResponse | null | undefined, userId: string, days: number): UserAnalytics {
   return {
     user_id: data?.user_id ?? userId,
     period_days: data?.period_days ?? days,
@@ -90,19 +89,19 @@ function normalizeUserAnalytics(data: Partial<UserAnalytics> | undefined, userId
     end_date: data?.end_date ?? "",
     analytics: {
       transcription_stats: {
-        total_minutes: data?.analytics?.transcription_stats.total_minutes ?? 0,
-        total_jobs: data?.analytics?.transcription_stats.total_jobs ?? 0,
-        average_job_duration: data?.analytics?.transcription_stats.average_job_duration ?? 0,
+        total_minutes: data?.analytics?.transcription_stats?.total_minutes ?? 0,
+        total_jobs: data?.analytics?.transcription_stats?.total_jobs ?? 0,
+        average_job_duration: data?.analytics?.transcription_stats?.average_job_duration ?? 0,
       },
       activity_stats: {
-        jobs_created: data?.analytics?.activity_stats.jobs_created ?? 0,
-        last_activity: data?.analytics?.activity_stats.last_activity ?? null,
+        jobs_created: data?.analytics?.activity_stats?.jobs_created ?? 0,
+        last_activity: data?.analytics?.activity_stats?.last_activity ?? null,
       },
       usage_patterns: {
-        most_active_hours: data?.analytics?.usage_patterns.most_active_hours ?? [],
-        most_used_transcription_method: data?.analytics?.usage_patterns.most_used_transcription_method ?? null,
-        file_upload_count: data?.analytics?.usage_patterns.file_upload_count ?? 0,
-        text_input_count: data?.analytics?.usage_patterns.text_input_count ?? 0,
+        most_active_hours: data?.analytics?.usage_patterns?.most_active_hours ?? [],
+        most_used_transcription_method: data?.analytics?.usage_patterns?.most_used_transcription_method ?? null,
+        file_upload_count: data?.analytics?.usage_patterns?.file_upload_count ?? 0,
+        text_input_count: data?.analytics?.usage_patterns?.text_input_count ?? 0,
       },
     },
   };
@@ -163,64 +162,12 @@ export async function getUserMinutes(userId: string, days: number = 30): Promise
   return response.data;
 }
 
-export async function getAdminSessions(params: {
-  days?: number;
-  status?: string;
-  userId?: string;
-  limit?: number;
-  offset?: number;
-} = {}): Promise<AdminSessionsResponse> {
-  const response = await httpClient.get(`${ANALYTICS_API}/sessions`, {
-    params: {
-      days: params.days ?? 30,
-      status: params.status || undefined,
-      user_id: params.userId || undefined,
-      limit: params.limit ?? 100,
-      offset: params.offset ?? 0,
-    },
-  });
-  return response.data;
-}
-
-/**
- * Fetches currently active users.
- *
- * Returns users who have been active within the specified time window.
- *
- * @param {number} [minutes=5] - Activity window in minutes
- *
- * @returns {Promise<ActiveUsersResponse>} Active users data
- *
- * @throws {ApiError} When the request fails
- *
- * @example
- * ```tsx
- * import { getActiveUsers } from '@/features/analytics/data/api';
- *
- * const active = await getActiveUsers(5);
- * console.log(`${active.active_count} users active in last 5 minutes`);
- * ```
- */
-export async function getActiveUsers(minutes: number = 5): Promise<ActiveUsersResponse> {
-  const response = await httpClient.get(ACTIVE_USERS_API, {
-    params: { minutes },
-  });
-  return response.data;
-}
-
-export async function getUserSessionDuration(userId: string, days: number = 1): Promise<UserSessionDurationResponse> {
-  const response = await httpClient.get(`${USER_SESSION_DURATION_API}/${userId}`, {
-    params: { days },
-  });
-  return response.data;
-}
-
 export function transformSystemAnalytics(data: SystemAnalytics): SystemAnalytics {
   // Defensive: backend may return no analytics object in some edge cases - return a safe default
   if (!(data as any).analytics) {
     const endDate = data.end_date;
     const startDate = data.start_date;
-    const backendActive = (data as any)?.active_users ?? 0;
+    const backendActive = (data as any)?.active_users ?? null;
     const backendPeak = (data as any)?.peak_active_users ?? 0;
 
     return {
@@ -316,7 +263,7 @@ export function transformSystemAnalytics(data: SystemAnalytics): SystemAnalytics
   const backendActive = (data as any).active_users ?? (data.analytics as any).active_users;
   const backendPeak = (data as any).peak_active_users ?? (data.analytics as any).peak_active_users;
   const computedPeak = Math.max(...Object.values(dailyActiveUsers), 0);
-  const activeUsersFinal = typeof backendActive === 'number' ? backendActive : (data.analytics as any).overview?.active_users ?? uniqueUsers.size;
+  const activeUsersFinal = typeof backendActive === 'number' ? backendActive : null;
   const peakActiveFinal = typeof backendPeak === 'number' ? backendPeak : computedPeak;
 
   const result = {
@@ -350,16 +297,6 @@ export function transformSystemAnalytics(data: SystemAnalytics): SystemAnalytics
   };
 
   return result;
-}
-
-export async function trackAnalyticsEvent(eventData: AnalyticsEventRequest): Promise<{ status: string; event_id?: string; message: string }> {
-  try {
-    const response = await httpClient.post(`${ANALYTICS_API}/event`, eventData);
-    return response.data;
-  } catch (error) {
-    console.debug("Analytics tracking error:", error);
-    return { status: "error", message: "Analytics tracking failed" };
-  }
 }
 
 /**

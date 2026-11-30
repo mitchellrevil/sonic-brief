@@ -32,6 +32,34 @@ export interface ParsedTranscription {
   isValid: boolean;
 }
 
+function extractSegmentEnd(
+  text: string,
+  startTime: number,
+): { text: string; endTime: number } {
+  const match = text.match(/\s*\[End:\s*([\d:.]+)\]$/);
+  if (!match) return { text, endTime: startTime };
+  const endTime = parseTimestamp(match[1]);
+  return {
+    text: text.replace(match[0], "").trim(),
+    endTime:
+      Number.isFinite(endTime) && endTime >= startTime ? endTime : startTime,
+  };
+}
+
+function parseTimedLine(line: string) {
+  const match = line.match(/^\s*\[\s*([\d:.]+)\s*\]\s*(.*)/);
+  if (!match) return null;
+  const timestamp = match[1];
+  const startTime = parseTimestamp(timestamp);
+  const { text, confidence } = extractConfidence(match[2]);
+  return {
+    timestamp,
+    startTime,
+    ...extractSegmentEnd(text, startTime),
+    confidence,
+  };
+}
+
 /**
  * Parse timestamp string (HH:MM:SS.mmm or MM:SS.mmm) to seconds
  */
@@ -236,20 +264,10 @@ export function parseTranscription(transcriptionText: string): ParsedTranscripti
     const lines = speakerContent.split('\n').filter((line) => line.trim());
 
     for (const line of lines) {
-      const timestampMatch = line.match(/\[\s*([\d:.\s]+)\s*\]\s*(.*)/);
-      if (!timestampMatch) continue;
-
-      const timestamp = timestampMatch[1].trim();
-      let text = timestampMatch[2].trim();
-
-      // Extract confidence if present
-      const { text: cleanText, confidence } = extractConfidence(text);
-      text = cleanText;
-
-      if (!text) continue;
-
-      const startTime = parseTimestamp(timestamp);
-      maxEndTime = Math.max(maxEndTime, startTime);
+      const timedLine = parseTimedLine(line);
+      if (!timedLine?.text) continue;
+      const { timestamp, startTime, endTime, text, confidence } = timedLine;
+      maxEndTime = Math.max(maxEndTime, endTime);
 
       const segment: TranscriptionSegment = {
         id: `segment-${segmentId++}`,
@@ -258,7 +276,7 @@ export function parseTranscription(transcriptionText: string): ParsedTranscripti
         speakerColor,
         timestamp,
         startTime,
-        endTime: startTime, // No end time in format, use same as start
+        endTime,
         text,
         confidence,
         isHighConfidence: confidence ? confidence >= 0.75 : false,
@@ -291,8 +309,10 @@ export function parseTranscription(transcriptionText: string): ParsedTranscripti
           continue;
         }
 
-        const { text, confidence } = extractConfidence(line.trim());
+        const timedLine = parseTimedLine(line);
+        const { text, confidence } = timedLine ?? extractConfidence(line.trim());
         if (!text) continue;
+        maxEndTime = Math.max(maxEndTime, timedLine?.endTime ?? 0);
         if (!speakersMap.has(currentSpeakerId)) {
           speakersMap.set(currentSpeakerId, {
             id: currentSpeakerId,
@@ -308,9 +328,9 @@ export function parseTranscription(transcriptionText: string): ParsedTranscripti
           speakerId: currentSpeakerId,
           speakerLabel: speaker.label,
           speakerColor: speaker.color,
-          timestamp: '00:00:00.000',
-          startTime: 0,
-          endTime: 0,
+          timestamp: timedLine?.timestamp ?? '00:00:00.000',
+          startTime: timedLine?.startTime ?? 0,
+          endTime: timedLine?.endTime ?? 0,
           text,
           confidence,
           isHighConfidence: confidence ? confidence >= 0.75 : false,
@@ -328,10 +348,12 @@ export function parseTranscription(transcriptionText: string): ParsedTranscripti
     for (const line of lines) {
       if (line.startsWith('---')) continue; // Skip separator lines
 
-      const { text: cleanText, confidence } = extractConfidence(line);
+      const timedLine = parseTimedLine(line);
+      const { text: cleanText, confidence } = timedLine ?? extractConfidence(line);
       const trimmedText = cleanText.trim();
 
       if (!trimmedText) continue;
+      maxEndTime = Math.max(maxEndTime, timedLine?.endTime ?? 0);
 
       if (!speakersMap.has(defaultSpeakerId)) {
         speakersMap.set(defaultSpeakerId, {
@@ -349,9 +371,9 @@ export function parseTranscription(transcriptionText: string): ParsedTranscripti
         speakerId: defaultSpeakerId,
         speakerLabel: 'Speaker 1',
         speakerColor: defaultSpeakerColor,
-        timestamp: '00:00:00.000',
-        startTime: 0,
-        endTime: 0,
+        timestamp: timedLine?.timestamp ?? '00:00:00.000',
+        startTime: timedLine?.startTime ?? 0,
+        endTime: timedLine?.endTime ?? 0,
         text: trimmedText,
         confidence,
         isHighConfidence: confidence ? confidence >= 0.75 : false,

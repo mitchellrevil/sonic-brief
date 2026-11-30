@@ -18,7 +18,7 @@ from ..models.inference_config import (
 )
 
 CATALOG_ID = "inference_catalog"
-# Community Brief owns request content, authentication and synchronous execution.
+# Sonic owns request content, authentication and synchronous execution.
 # Model options are otherwise data, including options added after this release.
 RESERVED_REQUEST_FIELDS = {
     "model",
@@ -49,7 +49,7 @@ RESERVED_REQUEST_FIELDS = {
 def validate_request_options(values: Dict[str, Any]) -> None:
     for key in values:
         if not re.fullmatch(r"[a-z][a-z0-9_]*", key) or key in RESERVED_REQUEST_FIELDS:
-            raise ValueError(f'Request field "{key}" is managed by Community Brief or invalid')
+            raise ValueError(f'Request field "{key}" is managed by Sonic or invalid')
     try:
         encoded = json.dumps(values, allow_nan=False)
     except (ValueError, TypeError) as exc:

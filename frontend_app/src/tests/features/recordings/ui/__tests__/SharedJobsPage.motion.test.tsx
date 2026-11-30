@@ -1,11 +1,13 @@
 /* eslint-disable @typescript-eslint/require-await */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import type * as ReactQuery from "@tanstack/react-query";
 import { SharedJobsPage } from "@/features/recordings/ui/SharedJobsPage";
 
 const mockUseQuery = vi.fn();
 
-vi.mock("@tanstack/react-query", () => ({
+vi.mock("@tanstack/react-query", async (importOriginal) => ({
+  ...(await importOriginal<typeof ReactQuery>()),
   useQuery: (args: any) => mockUseQuery(args),
 }));
 

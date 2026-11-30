@@ -8,7 +8,7 @@ to be used across all test modules.
 import pytest
 import sys
 import os
-import os
+import json
 import tempfile
 from unittest.mock import Mock, AsyncMock, MagicMock
 from typing import Dict, Any, Optional
@@ -23,10 +23,10 @@ if pkg_root not in sys.path:
 
 # Import services and config
 from config import AppConfig
-from services.storage_service import StorageService
-from services.analysis_service import AnalysisService
-from services.cosmos_service import CosmosService
-from services.file_processing_service import FileProcessingService
+from blob_files import BlobFiles
+from analysis.model_client import AnalysisModelClient
+from storage.job_store import JobStore
+from transcripts.documents import DocumentTextExtractor
 
 
 # ============================================================================
@@ -122,8 +122,8 @@ def mock_cosmos_client():
 
 @pytest.fixture
 def storage_service(app_config, mock_credential, mock_blob_service_client):
-    """Provide a StorageService with mocked dependencies."""
-    return StorageService(
+    """Provide a BlobFiles with mocked dependencies."""
+    return BlobFiles(
         config=app_config,
         credential=mock_credential,
         blob_service_client=mock_blob_service_client
@@ -132,8 +132,8 @@ def storage_service(app_config, mock_credential, mock_blob_service_client):
 
 @pytest.fixture
 def cosmos_service(app_config, mock_credential, mock_cosmos_client):
-    """Provide a CosmosService with mocked dependencies."""
-    return CosmosService(
+    """Provide a JobStore with mocked dependencies."""
+    return JobStore(
         config=app_config,
         credential=mock_credential,
         cosmos_client=mock_cosmos_client
@@ -142,8 +142,8 @@ def cosmos_service(app_config, mock_credential, mock_cosmos_client):
 
 @pytest.fixture
 def analysis_service(app_config, mock_credential):
-    """Provide an AnalysisService with mocked dependencies."""
-    return AnalysisService(
+    """Provide an AnalysisModelClient with mocked dependencies."""
+    return AnalysisModelClient(
         config=app_config,
         credential=mock_credential
     )
@@ -151,8 +151,8 @@ def analysis_service(app_config, mock_credential):
 
 @pytest.fixture
 def file_processing_service(app_config, storage_service, mock_credential):
-    """Provide a FileProcessingService with mocked dependencies."""
-    return FileProcessingService(
+    """Provide a DocumentTextExtractor with mocked dependencies."""
+    return DocumentTextExtractor(
         config=app_config,
         storage_service=storage_service,
         credential=mock_credential
@@ -335,21 +335,6 @@ def mock_http_request():
         return request
     
     return _create_request
-
-
-@pytest.fixture
-def mock_blob_trigger_input():
-    """Provide a mock Azure Functions blob trigger InputStream."""
-    def _create_blob_input(name="test.mp3", uri=None, length=1024):
-        blob_input = Mock()
-        blob_input.name = name
-        blob_input.uri = uri or f"https://teststorage.blob.core.windows.net/recordings/{name}"
-        blob_input.length = length
-        blob_input.metadata = {}
-        blob_input.read = Mock(return_value=b"fake audio content " * 50)
-        return blob_input
-    
-    return _create_blob_input
 
 
 # ============================================================================

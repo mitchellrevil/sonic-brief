@@ -6,9 +6,11 @@
  */
 
 import { storageToasts } from "./toast-utils";
+import { recordingDatabaseName } from "./recording-storage-scope";
+import { migrateLegacyRecordings } from "./recording-storage-migration";
 import type { RecordingConsentEvidence } from "@/types/audio-upload";
 
-const DB_NAME = "CommunityBriefDrafts";
+const DB_NAME = "SonicBriefDrafts";
 const DB_VERSION = 1;
 const STORE_NAME = "recordings";
 const MAX_DRAFT_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -61,8 +63,8 @@ class DraftStorageError extends Error {
  * Initialize IndexedDB database
  */
 async function initDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
+  const scopedDb = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(recordingDatabaseName(DB_NAME), DB_VERSION);
 
     request.onerror = () => {
       reject(new DraftStorageError("Failed to open database", "DB_OPEN_ERROR"));
@@ -82,6 +84,13 @@ async function initDB(): Promise<IDBDatabase> {
       }
     };
   });
+  try {
+    await migrateLegacyRecordings(DB_NAME, STORE_NAME, scopedDb);
+    return scopedDb;
+  } catch (error) {
+    scopedDb.close();
+    throw error;
+  }
 }
 
 /**

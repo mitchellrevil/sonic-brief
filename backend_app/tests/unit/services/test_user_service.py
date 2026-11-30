@@ -44,6 +44,71 @@ async def test_create_user_conflict_raises():
 
 
 @pytest.mark.asyncio
+async def test_create_user_defaults_editor_usage_agreement_to_unaccepted():
+    repository = MagicMock()
+    repository.get_by_email = AsyncMock(return_value=None)
+    repository.create = AsyncMock(
+        side_effect=lambda user: {key: value for key, value in user.items()}
+    )
+    service = build_service(repository=repository)
+
+    await service.create_user(email="editor@example.com", password_hash="hashed")
+
+    created_user = repository.create.await_args.args[0]
+    assert created_user["editor_usage_agreement_accepted"] is False
+    assert created_user["editor_usage_agreement_accepted_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_acknowledge_editor_usage_agreement_persists_acceptance_once():
+    repository = MagicMock()
+    repository.update = AsyncMock(
+        side_effect=lambda user_id, updates: {"id": user_id, **updates}
+    )
+    service = build_service(repository=repository)
+
+    result = await service.acknowledge_editor_usage_agreement(
+        current_user={"id": "editor-1"}
+    )
+
+    assert result["editor_usage_agreement_accepted"] is True
+    assert result["editor_usage_agreement_accepted_at"]
+    assert repository.update.await_args.args[0] == "editor-1"
+    assert repository.update.await_args.args[1]["editor_usage_agreement_accepted"] is True
+
+    repository.update.reset_mock()
+    existing_result = await service.acknowledge_editor_usage_agreement(
+        current_user={
+            "id": "editor-1",
+            "editor_usage_agreement_accepted": True,
+            "editor_usage_agreement_accepted_at": "2026-11-01T12:00:00+00:00",
+        }
+    )
+    assert existing_result["editor_usage_agreement_accepted_at"] == "2026-11-01T12:00:00+00:00"
+    repository.update.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_reset_editor_usage_agreement_clears_acceptance():
+    repository = MagicMock()
+    repository.update = AsyncMock(
+        side_effect=lambda user_id, updates: {"id": user_id, **updates}
+    )
+    service = build_service(repository=repository)
+
+    result = await service.reset_editor_usage_agreement(user_id="editor-1")
+
+    assert result == {
+        "editor_usage_agreement_accepted": False,
+        "editor_usage_agreement_accepted_at": None,
+    }
+    update = repository.update.await_args.args[1]
+    assert update["editor_usage_agreement_accepted"] is False
+    assert update["editor_usage_agreement_accepted_at"] is None
+    assert update["updated_at"]
+
+
+@pytest.mark.asyncio
 async def test_update_favourite_prompt_adds_and_removes_accessible_prompt():
     prompt_store = MagicMock()
     prompt_store.get_template = AsyncMock(
@@ -83,7 +148,18 @@ async def test_update_favourite_prompt_adds_and_removes_accessible_prompt():
 async def test_list_get_search_and_basic_crud():
     repository = MagicMock()
     repository.list = AsyncMock(
-        return_value={"items": [{"id": "u1", "hashed_password": "x", "email": "a@b.com"}], "total": 1}
+        return_value={
+            "items": [
+                {
+                    "id": "u1",
+                    "hashed_password": "x",
+                    "email": "a@b.com",
+                    "editor_usage_agreement_accepted": True,
+                    "editor_usage_agreement_accepted_at": "2026-11-01T12:00:00+00:00",
+                }
+            ],
+            "total": 1,
+        }
     )
     repository.get_by_email = AsyncMock(return_value={"id": "u2", "hashed_password": "p", "email": "b@c.com"})
     repository.get_by_id = AsyncMock(return_value={"id": "u2", "hashed_password": "p", "email": "b@c.com"})
@@ -105,6 +181,8 @@ async def test_list_get_search_and_basic_crud():
     listed = await svc.list_users(limit=10, offset=0)
     assert listed["total"] == 1
     assert "hashed_password" not in listed["items"][0]
+    assert listed["items"][0]["editor_usage_agreement_accepted"] is True
+    assert listed["items"][0]["editor_usage_agreement_accepted_at"] == "2026-11-01T12:00:00+00:00"
     repository.list.assert_awaited_once_with(limit=10, offset=0)
 
     by_email = await svc.get_user_by_email("b@c.com")

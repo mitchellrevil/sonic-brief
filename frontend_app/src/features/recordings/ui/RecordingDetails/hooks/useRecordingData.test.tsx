@@ -33,7 +33,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function renderRecording(status: string) {
+function renderRecording(status: string, overrides = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -43,6 +43,7 @@ function renderRecording(status: string) {
     status,
     file_path: "https://storage/audio.wav",
     transcription_revision: "revision-1",
+    ...overrides,
   };
   client.setQueryData(recordingsKeys.single("job-1"), recording);
   client.setQueryData([...recordingsKeys.transcription("job-1"), { revision: "old-revision", status: "completed" }], "Old cached labels");
@@ -57,6 +58,16 @@ function renderRecording(status: string) {
 }
 
 describe("Recording transcript cache", () => {
+  it("loads original captions for a queued recording with one manifest entry", async () => {
+    mocks.transcript.mockResolvedValue("WEBVTT");
+    const { result } = renderRecording("queued", {
+      file_path: "https://storage/captions.vtt?signature=test",
+      documents: [{ id: "one", status: "uploaded" }],
+    });
+    await waitFor(() => expect(result.current.transcriptionText).toBe("WEBVTT"));
+    expect(result.current.isVtt).toBe(true);
+  });
+
   it("does not reuse an earlier revision when reopening a completed job", async () => {
     mocks.transcript.mockResolvedValue("Jane");
     const { result } = renderRecording("completed");

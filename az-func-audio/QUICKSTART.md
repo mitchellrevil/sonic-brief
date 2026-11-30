@@ -1,75 +1,23 @@
-# Azure Functions Audio Pipeline - Quickstart
+# Transcription and analysis worker quickstart
 
-Minimal local quickstart for the Functions audio pipeline (blob-trigger + analysis).
+Use Python 3.11 and Azure Functions Core Tools v4. From `az-func-audio/`:
 
-Prereqs
-- Python 3.11+ (verify with `python --version`)
-- Azure CLI (`az`) — used for login when using Managed Identity
-- Azure Functions Core Tools v4 (`func`) — to run functions locally
-- Optional: Azurite or Azure Storage Explorer for local blob uploads
-
-Install
-1. Open a terminal and change directory:
-```bash
-cd az-func-audio
-```
-2. Create and activate a virtual environment:
-```bash
-# Windows (PowerShell)
+```sh
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-
-# macOS / Linux
-python3 -m venv .venv
-source .venv/bin/activate
-```
-3. Install Python dependencies:
-```bash
-pip install --upgrade pip
-pip install -r requirements.txt
 ```
 
-Run (local)
-1. Create `local.settings.json` (copy or create) with the minimal values below:
-```json
-{
-  "IsEncrypted": false,
-  "Values": {
-    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
-    "FUNCTIONS_WORKER_RUNTIME": "python",
-    "AZURE_STORAGE_RECORDINGS_CONTAINER": "recordingscontainer",
-    "AZURE_COSMOS_ENDPOINT": "https://<your-cosmos>.documents.azure.com:443/",
-    "AZURE_COSMOS_DB": "VoiceDB",
-    "AZURE_OPENAI_ENDPOINT": "https://<your-ai-services-account>.cognitiveservices.azure.com/",
-    "AZURE_SPEECH_ENDPOINT": "https://<your-ai-services-account>.cognitiveservices.azure.com/",
-    "AZURE_OPENAI_DEPLOYMENT": "<deployment-name>",
-    "AZURE_OPENAI_API_VERSION": "2025-03-01-preview"
-  }
-}
+Activate with `.\.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash, then run:
+
+```sh
+python -m pip install -r requirements.txt
 ```
-2. (Optional) Login with Azure if you rely on Managed Identity locally via `az login`.
-3. Start the Functions host:
-```bash
+
+Create a local `local.settings.json` with `IsEncrypted` set to `false` and configuration under `Values`. Supply `AzureWebJobsStorage` for the Functions host and Durable Functions, `FUNCTIONS_WORKER_RUNTIME` set to `python`, and the `audio` connection for the worker queue triggers. Configure Cosmos, recording storage, Speech and model services for development. The [.env sample](.env.sample) illustrates service setting names, and [the worker config](config.py) defines how they are read. Match the API’s database, container prefix, storage and queues.
+
+```sh
 func start
 ```
 
-Local vars (essential)
-- `AzureWebJobsStorage` — storage connection (or `UseDevelopmentStorage=true` for Azurite)
-- `AZURE_STORAGE_RECORDINGS_CONTAINER` — blob container name for uploads
-- `AZURE_COSMOS_ENDPOINT` — Cosmos DB endpoint
-- `AZURE_COSMOS_DB` — Cosmos DB database name (`VoiceDB` by default)
-- `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT`, `AZURE_OPENAI_API_VERSION` — model API settings
-- `AZURE_SPEECH_ENDPOINT` — the same AI Services account endpoint, used with Speech REST paths
+Check that the host indexes `StartJobProcessing` and `StartJobReanalysis`. To exercise the flow, submit a fictional recording through the frontend and follow the job through the worker logs and **My Files**. Install `requirements-test.txt` and run `python -m pytest tests` for local worker tests.
 
-Quick verification
-- Ensure `func start` lists functions (e.g., `blob_trigger`, `ReprocessAnalysis`).
-- Upload a test file to the `recordingscontainer` and watch the runtime logs for processing.
-- Reprocess a job from the frontend to verify the HTTP reprocess endpoint and blob metadata lookup.
-
-Tests
-- Run unit tests:
-```bash
-pytest
-```
-
-More details: see `../backend_app/README.md` for backend integration.
+See the [worker reference](README.md) for the processing flow.

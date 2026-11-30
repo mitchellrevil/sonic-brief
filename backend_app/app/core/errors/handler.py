@@ -43,7 +43,7 @@ class DefaultErrorHandler(ErrorHandler):
         *,
         base_context: Optional[Dict[str, Any]] = None,
     ) -> None:
-        self._logger_factory: LoggerFactory = logger_factory or (lambda: get_logger("community_brief.errors"))
+        self._logger_factory: LoggerFactory = logger_factory or (lambda: get_logger("sonic_brief.errors"))
         self._base_context = base_context or {}
 
     def raise_internal(

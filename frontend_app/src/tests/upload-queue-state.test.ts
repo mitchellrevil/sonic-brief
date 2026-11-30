@@ -1,14 +1,18 @@
 /* eslint-disable @typescript-eslint/require-await */
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useUploadQueue } from '../hooks/useUploadQueue';
 import * as pwaQueue from '../lib/pwa-queue';
 import * as syncCoordinator from '../lib/sync-coordinator';
+import { useUploadQueue } from '@/features/uploads/hooks/useUploadQueue';
 import * as syncService from '@/features/recordings/data/sync-service';
+import { rememberOfflineUser } from "@/lib/offline-template-store";
+import { PermissionLevel } from '@/types/permissions';
 
 // Mock dependencies
 vi.mock('../lib/pwa-queue', () => ({
+  retryFailedRecordings: vi.fn().mockResolvedValue(undefined),
   getQueuedCount: vi.fn(),
+  getRetainedRecordingCount: vi.fn(),
   getQueueStats: vi.fn(),
 }));
 
@@ -33,6 +37,7 @@ describe('useUploadQueue State Synchronization', () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     vi.mocked(pwaQueue.getQueuedCount).mockResolvedValue(1);
+    vi.mocked(pwaQueue.getRetainedRecordingCount).mockResolvedValue(1);
     vi.mocked(pwaQueue.getQueueStats).mockResolvedValue({
       pending: 1,
       failed: 0,
@@ -43,6 +48,7 @@ describe('useUploadQueue State Synchronization', () => {
     
     // Reset coordinator state
     syncCoordinator.resetCoordinator();
+    rememberOfflineUser({ user_id: 'queue-state-test-user', email: 'queue-state@example.com', permission: PermissionLevel.USER });
   });
 
   afterEach(() => {

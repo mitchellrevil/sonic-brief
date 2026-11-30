@@ -54,6 +54,60 @@ def repository(cosmos_service, permission_cache):
 
 
 @pytest.mark.asyncio
+async def test_contacts_bound_cache_miss_batches_and_resolve_every_distinct_id(repository, auth_container):
+    def query_items(*, query, parameters):
+        assert query.startswith("SELECT * FROM c WHERE c.type = 'user'")
+        assert len(parameters) <= 100
+        assert "quoted'identifier" not in query
+        return async_items([{'id': p['value'], 'type': 'user', 'email': 'display@example.com'} for p in parameters])
+    auth_container.query_items.side_effect = query_items
+    ids = [f'user-{i}' for i in range(205)] + ["quoted'identifier"]
+    result = await repository.get_contact_details(ids + ids + [''])
+    assert set(result) == set(ids)
+    assert auth_container.query_items.call_count == 3
+    auth_container.read_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_contacts_preserve_complete_cached_users_without_exposing_permissions(repository, auth_container):
+    auth_container.query_items.return_value = async_items([{
+        'id': 'u1', 'type': 'user', 'email': 'display@example.com', 'permission': 'Moderator'}])
+    assert await repository.get_contact_details(['u1']) == {'u1': {'id': 'u1', 'email': 'display@example.com'}}
+    user = await repository.get_by_id('u1')
+    assert user['permission'] == 'Moderator'
+    auth_container.read_item.assert_not_awaited()
+    auth_container.query_items.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_contacts_honor_existing_user_cache_expiration_and_missing_users(repository, auth_container):
+    repository._user_cache_by_id['u1'] = (time.monotonic() - 61, {
+        'id': 'u1', 'type': 'user', 'email': 'old@example.com'})
+    auth_container.query_items.return_value = async_items([
+        {'id': 'u1', 'type': 'user', 'email': 'fresh@example.com'}])
+    assert await repository.get_contact_details(['u1', 'missing']) == {
+        'u1': {'id': 'u1', 'email': 'fresh@example.com'}}
+
+
+@pytest.mark.asyncio
+async def test_contacts_reuse_cached_users_but_do_not_negative_cache_missing_ids(repository, auth_container):
+    await repository._cache_user_doc({'id': 'cached', 'type': 'user', 'email': 'cached@example.com'})
+    auth_container.query_items.side_effect = lambda **kwargs: async_items([])
+    for _ in range(2):
+        assert await repository.get_contact_details(['cached', 'missing']) == {
+            'cached': {'id': 'cached', 'email': 'cached@example.com'}}
+    assert auth_container.query_items.call_count == 2
+    assert auth_container.query_items.call_args.kwargs['parameters'] == [{'name': '@id_0', 'value': 'missing'}]
+
+
+@pytest.mark.asyncio
+async def test_empty_contacts_do_not_query_database(repository, auth_container):
+    assert await repository.get_contact_details([]) == {}
+    auth_container.query_items.assert_not_called()
+    auth_container.read_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_get_by_id_reads_auth_container(repository, cosmos_service, auth_container):
     auth_container.read_item.return_value = {"id": "user-1", "type": "user", "email": "u@test.com"}
 

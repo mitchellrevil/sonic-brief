@@ -3,7 +3,6 @@ import type {
   PromptTemplate,
   Folder as TemplateFolder,
 } from "@/shared/data/templates";
-import type { Ref } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
@@ -28,7 +27,6 @@ interface CategoryStepProps {
   onSelectFavourite: (favourite: FavouritePromptOption) => void;
   onToggleFavourite: (promptId: string) => void;
   onSelectSampleCategory: () => void;
-  sentinelRef: Ref<HTMLDivElement>;
 }
 
 export function CategoryStep({
@@ -46,7 +44,6 @@ export function CategoryStep({
   onSelectFavourite,
   onToggleFavourite,
   onSelectSampleCategory,
-  sentinelRef,
 }: CategoryStepProps) {
   return (
     <div className="animate-in fade-in slide-in-from-bottom-4 space-y-5 duration-500 sm:space-y-6">
@@ -146,8 +143,6 @@ export function CategoryStep({
           </div>
         )}
       </div>
-
-      <div ref={sentinelRef} className="h-4" />
     </div>
   );
 }

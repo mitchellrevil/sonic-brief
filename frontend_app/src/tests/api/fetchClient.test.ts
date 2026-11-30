@@ -6,6 +6,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiPath } from '../apiPaths';
+import { AuthInteractionRequiredError, getAccessToken } from '@/shared/session/lib/auth-token';
+import { NetworkError } from '@/lib/errors/NetworkError';
+import { fetchWithAuth, streamWithAuth as sendStreamWithAuth } from '@/shared/api/client/fetchClient';
+
+vi.mock('@/shared/session/lib/auth-token', () => ({
+  getAccessToken: vi.fn(),
+  AuthInteractionRequiredError: class extends Error {},
+}));
+const token = vi.mocked(getAccessToken);
 
 // Store original fetch to restore later
 const originalFetch = globalThis.fetch;
@@ -13,6 +22,7 @@ const originalFetch = globalThis.fetch;
 describe('streamWithAuth', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    token.mockReset().mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -282,13 +292,197 @@ describe('streamWithAuth', () => {
 
       const { streamWithAuth } = await import('@/shared/api/client/fetchClient');
       
-      // Even if someone tries to override, streamWithAuth should use 'include'
       await streamWithAuth(apiPath('/stream'), { credentials: 'same-origin' });
       
-      // The actual behavior depends on implementation - 
-      // streamWithAuth spreads init after credentials: 'include', 
-      // so this test validates that behavior
-      expect(globalThis.fetch).toHaveBeenCalled();
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        apiPath('/stream'),
+        expect.objectContaining({ credentials: 'same-origin' }),
+      );
     });
+  });
+});
+
+// Both public entry points must exhibit the Axios session contract; only their
+// transport mechanics and compatible FetchError wrapper differ.
+describe.each([
+  ['request', fetchWithAuth],
+  ['stream', sendStreamWithAuth],
+] as const)('%s session policy', (_name, send) => {
+  beforeEach(() => {
+    token.mockReset().mockResolvedValue('initial-token');
+    vi.spyOn(window, 'dispatchEvent');
+  });
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+  const invalidations = () => vi.mocked(window.dispatchEvent).mock.calls.filter(([event]) => event.type === 'auth:session-invalidated');
+
+  it('returns a successful response with its body unread', async () => {
+    const response = new Response('stream contents');
+    globalThis.fetch = vi.fn().mockResolvedValue(response);
+    const result = await send(apiPath('/policy'));
+    expect(result).toBe(response);
+    expect(result.bodyUsed).toBe(false);
+    expect(await result.text()).toBe('stream contents');
+    expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).get('Authorization')).toBe('Bearer initial-token');
+    expect(invalidations()).toHaveLength(0);
+  });
+
+  it('refreshes once and retries with the original body, signal and caller headers', async () => {
+    token.mockResolvedValueOnce('expired').mockResolvedValueOnce('renewed');
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(new Response('old failure', { status: 401 })).mockResolvedValueOnce(new Response('result'));
+    const controller = new AbortController();
+    const body = JSON.stringify({ message: 'hello' });
+    const result = await send(apiPath('/policy'), { method: 'POST', body, headers: { 'X-Context': 'kept' }, signal: controller.signal });
+    expect(result.bodyUsed).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const first = vi.mocked(fetch).mock.calls[0][1]!;
+    const retry = vi.mocked(fetch).mock.calls[1][1]!;
+    expect(new Headers(first.headers).get('Authorization')).toBe('Bearer expired');
+    expect(new Headers(retry.headers).get('Authorization')).toBe('Bearer renewed');
+    expect(new Headers(retry.headers).get('X-Context')).toBe('kept');
+    expect(retry.body).toBe(body);
+    expect(retry.signal).toBe(controller.signal);
+    expect(token.mock.calls).toEqual([[], [{ forceRefresh: true }]]);
+    expect(invalidations()).toHaveLength(0);
+  });
+
+  it.each(['second-401', 'interaction', 'missing-token'] as const)('invalidates once for %s', async (outcome) => {
+    token.mockResolvedValueOnce('expired');
+    if (outcome === 'interaction') token.mockRejectedValueOnce(new AuthInteractionRequiredError());
+    else token.mockResolvedValueOnce(outcome === 'missing-token' ? null : 'renewed');
+    globalThis.fetch = vi.fn().mockImplementation(() => Promise.resolve(new Response('unauthorized', { status: 401 })));
+    await expect(send(apiPath('/policy'))).rejects.toMatchObject({ status: 401, normalized: { original: { metadata: { authSessionInvalidated: true } } } });
+    expect(fetch).toHaveBeenCalledTimes(outcome === 'second-401' ? 2 : 1);
+    expect(token).toHaveBeenCalledTimes(2);
+    expect(invalidations()).toHaveLength(1);
+  });
+
+  it('invalidates on interactive initial token failure without making a request', async () => {
+    const error = new AuthInteractionRequiredError();
+    token.mockRejectedValue(error);
+    globalThis.fetch = vi.fn();
+    await expect(send(apiPath('/policy'))).rejects.toMatchObject({ normalized: { original: error } });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(invalidations()).toHaveLength(1);
+  });
+
+  it.each(['refresh', 'retry-network'] as const)('preserves the session and diagnostic for %s failure', async (phase) => {
+    const error = new NetworkError('Temporarily unavailable');
+    token.mockResolvedValueOnce('expired');
+    if (phase === 'refresh') token.mockRejectedValueOnce(error);
+    else token.mockResolvedValueOnce('renewed');
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })).mockRejectedValueOnce(error);
+    await expect(send(apiPath('/policy'))).rejects.toMatchObject({ normalized: { original: error } });
+    expect(fetch).toHaveBeenCalledTimes(phase === 'refresh' ? 1 : 2);
+    expect(invalidations()).toHaveLength(0);
+  });
+
+  it.each([403, 500])('does not renew or invalidate for HTTP %s', async (status) => {
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status }));
+    await expect(send(apiPath('/policy'))).rejects.toMatchObject({ status });
+    expect(token).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(invalidations()).toHaveLength(0);
+  });
+
+  it.each(['https://external.example.com/policy', '//external.example.com/policy'])('does not attach Sonic credentials or invalidate on an external 401: %s', async (url) => {
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    await expect(send(url)).rejects.toMatchObject({ status: 401 });
+    expect(new Headers(vi.mocked(fetch).mock.calls[0][1]?.headers).has('Authorization')).toBe(false);
+    expect(token).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(invalidations()).toHaveLength(0);
+  });
+
+  it.each(['initial', 'refresh'] as const)('stops during %s token acquisition, ignoring a late interaction error', async (phase) => {
+    let rejectToken!: (error: unknown) => void;
+    const pending = new Promise<string | null>((_resolve, reject) => { rejectToken = reject; });
+    token.mockReset();
+    if (phase === 'refresh') token.mockResolvedValueOnce('expired');
+    token.mockReturnValueOnce(pending);
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    const controller = new AbortController();
+    const work = send(apiPath('/policy'), { signal: controller.signal });
+    const assertion = expect(work).rejects.toMatchObject({ normalized: { original: { name: 'AbortError' } } });
+    await vi.waitFor(() => expect(token).toHaveBeenCalledTimes(phase === 'refresh' ? 2 : 1));
+    controller.abort();
+    await assertion;
+    rejectToken(new AuthInteractionRequiredError());
+    await Promise.resolve();
+    expect(fetch).toHaveBeenCalledTimes(phase === 'refresh' ? 1 : 0);
+    expect(invalidations()).toHaveLength(0);
+  });
+
+  it('does no work when already cancelled', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    globalThis.fetch = vi.fn();
+    await expect(send(apiPath('/policy'), { signal: controller.signal })).rejects.toMatchObject({ normalized: { original: { name: 'AbortError' } } });
+    expect(token).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(invalidations()).toHaveLength(0);
+  });
+
+  it('stops a cancelled retry without invalidation or another request', async () => {
+    const controller = new AbortController();
+    token.mockResolvedValueOnce('expired').mockResolvedValueOnce('renewed');
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 })).mockImplementationOnce(() => {
+      controller.abort();
+      return Promise.reject(controller.signal.reason);
+    });
+    await expect(send(apiPath('/policy'), { signal: controller.signal })).rejects.toMatchObject({ normalized: { original: { name: 'AbortError' } } });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(token).toHaveBeenCalledTimes(2);
+    expect(invalidations()).toHaveLength(0);
+  });
+
+  it('preserves a streaming upload instead of replaying it', async () => {
+    const body = new ReadableStream({ start(controller) { controller.close(); } });
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    await expect(send(apiPath('/policy'), { method: 'POST', body })).rejects.toMatchObject({ status: 401 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(token).toHaveBeenCalledTimes(2);
+    expect(invalidations()).toHaveLength(0);
+  });
+});
+
+describe('Request inputs', () => {
+  beforeEach(() => { token.mockReset().mockResolvedValue('token'); });
+  afterEach(() => { globalThis.fetch = originalFetch; vi.restoreAllMocks(); });
+
+  it('retains Request headers, credentials and cancellation', async () => {
+    const controller = new AbortController();
+    const request = new Request(new URL(apiPath('/policy'), window.location.origin), { headers: { 'X-Context': 'source' }, credentials: 'omit', signal: controller.signal });
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response('ok'));
+    await fetchWithAuth(request);
+    const options = vi.mocked(fetch).mock.calls[0][1]!;
+    expect(options.credentials).toBe('omit');
+    expect(options.signal).toBe(request.signal);
+    expect(new Headers(options.headers).get('X-Context')).toBe('source');
+  });
+
+  it('does not reuse a Request body consumed by the first send', async () => {
+    const request = new Request(new URL(apiPath('/policy'), window.location.origin), { method: 'POST', body: 'one-use input' });
+    globalThis.fetch = vi.fn().mockImplementation(async (input, options) => {
+      const sent = new Request(input, options);
+      expect(await sent.text()).toBe('one-use input');
+      return new Response(null, { status: 401 });
+    });
+    await expect(fetchWithAuth(request)).rejects.toMatchObject({ status: 401 });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('replays an explicit body override without copying an unknown Request stream', async () => {
+    const request = new Request(new URL(apiPath('/policy'), window.location.origin), { method: 'POST', body: 'unused source' });
+    let attempts = 0;
+    globalThis.fetch = vi.fn().mockImplementation(async (input, options) => {
+      const sent = new Request(input, options);
+      expect(await sent.text()).toBe('replayable override');
+      return new Response(null, { status: ++attempts === 1 ? 401 : 200 });
+    });
+    await expect(fetchWithAuth(request, { body: 'replayable override' })).resolves.toMatchObject({ status: 200 });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });

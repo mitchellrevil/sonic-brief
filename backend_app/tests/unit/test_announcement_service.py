@@ -6,7 +6,6 @@ import pytest_asyncio
 
 from app.services.announcement_service import (
     AnnouncementService,
-    _active_announcements_cache,
     _announcement_by_id_cache,
 )
 
@@ -52,10 +51,8 @@ def announcement_service(announcement_repository):
 
 @pytest_asyncio.fixture(autouse=True)
 async def clear_announcement_caches():
-    await _active_announcements_cache.clear()
     await _announcement_by_id_cache.clear()
     yield
-    await _active_announcements_cache.clear()
     await _announcement_by_id_cache.clear()
 
 
@@ -173,6 +170,20 @@ class TestListAnnouncements:
 
 @pytest.mark.asyncio
 class TestGetActiveAnnouncementsForUser:
+    async def test_refreshes_audience_after_another_service_edits_announcement(
+        self, announcement_service, announcement_repository
+    ):
+        announcement = make_announcement()
+        user = {"id": "user_123", "permission": "USER"}
+        announcement_repository.get_active_for_user.side_effect = [[announcement], []]
+        announcement_repository.update.return_value = {**announcement, "target_roles": ["ADMIN"]}
+        another_worker = AnnouncementService(announcement_repository)
+
+        assert await announcement_service.get_active_announcements_for_user(user) == [announcement]
+        await another_worker.update_announcement(announcement["id"], {"target_roles": ["ADMIN"]})
+        assert await announcement_service.get_active_announcements_for_user(user) == []
+        assert announcement_repository.get_active_for_user.await_count == 2
+
     async def test_returns_active_announcements_for_user(self, announcement_service, announcement_repository):
         announcements = [
             make_announcement(id="announcement_1", is_active=True, target_roles=[]),

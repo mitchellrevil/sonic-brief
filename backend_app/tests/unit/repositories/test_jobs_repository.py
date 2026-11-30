@@ -2,7 +2,8 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from azure.cosmos.exceptions import CosmosResourceNotFoundError
+from azure.core import MatchConditions
+from azure.cosmos.exceptions import CosmosHttpResponseError, CosmosResourceNotFoundError
 
 from app.repositories.jobs import JobRepository
 
@@ -118,6 +119,52 @@ async def test_replace_uses_jobs_container(repository, jobs_container):
     assert await repository.replace("job-1", job_doc) == job_doc
     jobs_container.replace_item.assert_called_once_with(item="job-1", body=job_doc)
     assert 12 * 86_400 - 2 <= job_doc["ttl"] <= 12 * 86_400
+
+
+@pytest.mark.asyncio
+async def test_replace_if_unchanged_uses_etag_condition(repository, jobs_container):
+    job_doc = {"id": "job-1", "type": "job", "status": "uploaded"}
+
+    saved = await repository.replace_if_unchanged(
+        "job-1",
+        job_doc,
+        expected_etag='"version-1"',
+    )
+
+    assert saved is True
+    jobs_container.replace_item.assert_awaited_once_with(
+        item="job-1",
+        body=job_doc,
+        etag='"version-1"',
+        match_condition=MatchConditions.IfNotModified,
+    )
+
+
+@pytest.mark.asyncio
+async def test_replace_if_unchanged_reports_a_concurrent_update(repository, jobs_container):
+    jobs_container.replace_item.side_effect = CosmosHttpResponseError(
+        message="The job changed", response=MagicMock(status_code=412)
+    )
+
+    saved = await repository.replace_if_unchanged(
+        "job-1",
+        {"id": "job-1", "type": "job", "status": "uploaded"},
+        expected_etag='"version-1"',
+    )
+
+    assert saved is False
+
+
+@pytest.mark.asyncio
+async def test_replace_if_unchanged_requires_etag(repository, jobs_container):
+    with pytest.raises(ValueError, match="ETag is required"):
+        await repository.replace_if_unchanged(
+            "job-1",
+            {"id": "job-1", "type": "job"},
+            expected_etag=None,
+        )
+
+    jobs_container.replace_item.assert_not_awaited()
 
 
 @pytest.mark.asyncio

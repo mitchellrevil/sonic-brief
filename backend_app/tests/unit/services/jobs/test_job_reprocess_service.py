@@ -87,6 +87,8 @@ async def test_submit_persists_and_publishes_a_durable_command():
             "instructions": "Try again",
             "job_id": "job-1",
             "user_id": "user-1",
+            "telemetry_context": publisher.commands[0]["telemetry_context"],
+            "initiator": "user",
             "user_email": "user@example.com",
             "displayname": "Board sync",
             "operation_id": operation_id,

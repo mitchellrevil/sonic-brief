@@ -165,7 +165,7 @@ async def setup_cosmos_database(
             "jobs": "/id",
             "prompts": "/id",
             "analytics": "/id",
-            "user_sessions": "/id",
+            "activity": "/user_id",
             "audit_logs": "/id",
         }
     

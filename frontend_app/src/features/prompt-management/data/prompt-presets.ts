@@ -14,7 +14,7 @@ export const PROMPT_PRESETS: Array<PromptPreset> = [
     "category": "Guardrails",
     "instruction": "Do not invent facts, attendees, dates, or outcomes. Only use information explicitly present in the transcript. If a detail is missing or unclear, output \"Not stated\" or \"Unclear\" rather than guessing.",
     "placeholders": [],
-    "tags": ["faithfulness","safety","community-brief"]
+    "tags": ["faithfulness","safety","sonic-brief"]
   },
   {
     "slug": "british-english",

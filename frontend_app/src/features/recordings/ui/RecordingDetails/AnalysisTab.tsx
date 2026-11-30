@@ -1,7 +1,9 @@
 import { FileText } from "lucide-react";
+import type { SourceNavigation } from "@/features/uploads/recording/MarkdownRenderer";
 import { LazyDocumentViewer } from "@/components/lazy/LazyDocumentViewer";
 
 interface AnalysisTabProps {
+  sourceNavigation?: SourceNavigation;
   analysisText: string | undefined;
   analysisUpdateKey?: number;
   analysisFilePath: string | undefined;
@@ -31,6 +33,7 @@ export function AnalysisTab({
   analysisFilePath,
   activeAnalysisFilePath,
   shouldUseProvidedText,
+  sourceNavigation,
   analysisAttempts,
   jobId,
   isEditing,
@@ -49,6 +52,7 @@ export function AnalysisTab({
     return (
       <div className="space-y-3">
         <LazyDocumentViewer
+          sourceNavigation={sourceNavigation}
           analysisText={analysisText || ""}
           analysisUpdateKey={analysisUpdateKey}
           analysisFilePath={analysisFilePath}

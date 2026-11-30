@@ -14,6 +14,7 @@
 import { useEffect, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { CheckCircle2, ChevronDown, Loader2, Upload } from "lucide-react";
+import { BatchUploadProgress } from "./BatchUploadProgress";
 import { FileDropzone } from "./FileDropzone";
 import { useMediaUpload } from "./hooks/useMediaUpload";
 import { DesktopLayout, MobileLayout } from "./UploadFormLayouts";
@@ -23,8 +24,10 @@ import { Button } from "@/components/ui/button";
 import { Form, FormField, FormItem, FormMessage } from "@/components/ui/form";
 import { MotionDiv } from "@/components/ui/motion";
 import { RetentionDisclaimer } from "@/components/ui/retention-disclaimer";
+import { isTeamsRecordingsEnabled } from "@/config/runtime-config";
 import { fadeInUp, staggerContainer } from "@/lib/motion";
 import { isOnlineSync } from "@/lib/online-status";
+import { exposeFeature } from "@/lib/telemetry";
 
 
 // Subcomponents
@@ -52,6 +55,22 @@ export function MediaUploadForm({
   });
   const hasFile = !!upload.formValues.mediaFile;
   const [categoryPanelOpen, setCategoryPanelOpen] = useState(false);
+  const [batchDialogDismissed, setBatchDialogDismissed] = useState(false);
+  const batch = upload.batchUpload;
+  const showBatchDialog =
+    batch.busy ||
+    (!batchDialogDismissed && Boolean(batch.jobId || batch.error));
+  useEffect(() => {
+    const source = teamsEventId ? "teams" : "upload";
+    const dimensions = {
+      source,
+      template_id: upload.currentSubcategory,
+    } as const;
+    exposeFeature("submission", dimensions);
+    exposeFeature("processing", dimensions);
+    if (teamsEventId && isTeamsRecordingsEnabled())
+      exposeFeature("teams_import", dimensions);
+  }, [teamsEventId, upload.currentSubcategory]);
 
   // Use one taxonomy source to avoid duplicate category fetches on this page.
   const displayCategories = upload.categories;
@@ -71,14 +90,17 @@ export function MediaUploadForm({
     >
       <Form {...upload.form}>
         <form
-          onSubmit={upload.form.handleSubmit(upload.onSubmit)}
+          onSubmit={upload.form.handleSubmit((values) => {
+            setBatchDialogDismissed(false);
+            return upload.onSubmit(values);
+          })}
           className="space-y-5 sm:space-y-8"
         >
           <input type="hidden" {...upload.form.register("promptCategory")} />
           <input type="hidden" {...upload.form.register("promptSubcategory")} />
 
           {/* File Dropzone */}
-          {filePickerVisible && (
+          {filePickerVisible && !upload.batchUpload.jobId && (
             <MotionDiv variants={fadeInUp}>
               <FileDropzone
                 form={upload.form}
@@ -88,7 +110,10 @@ export function MediaUploadForm({
                 setTranscriptText={upload.setTranscriptText}
                 showTranscriptInput={upload.showTranscriptInput}
                 setShowTranscriptInput={upload.setShowTranscriptInput}
-                handleFileSelect={upload.handleFileSelect}
+                handleFilesSelect={upload.handleFilesSelect}
+                selectedFiles={upload.selectedFiles}
+                removeSelectedFile={upload.removeSelectedFile}
+                multiple={!teamsEventId}
                 handleDrop={upload.handleDrop}
                 handleTranscriptUpload={upload.handleTranscriptUpload}
                 isWindowDrag={upload.isWindowDrag}
@@ -190,6 +215,8 @@ export function MediaUploadForm({
             }
             progress={upload.uploadProgress || undefined}
             show={
+              !upload.batchUpload.jobId &&
+              upload.selectedFiles.length <= 1 &&
               isOnlineSync() &&
               (upload.isUploading ||
                 upload.isSubmitting ||
@@ -226,13 +253,18 @@ export function MediaUploadForm({
           {/* Submit Button */}
           <MotionDiv variants={fadeInUp} className="pt-4">
             <Button
-              type="submit"
+              type={batch.jobId ? "button" : "submit"}
+              onClick={
+                batch.jobId ? () => setBatchDialogDismissed(false) : undefined
+              }
               disabled={
                 upload.isUploading ||
                 upload.isSubmitting ||
-                !upload.formValues.mediaFile ||
-                !upload.currentCategory ||
-                !upload.currentSubcategory ||
+                batch.busy ||
+                (!batch.jobId &&
+                  (!upload.formValues.mediaFile ||
+                    !upload.currentCategory ||
+                    !upload.currentSubcategory)) ||
                 upload.isConverting
               }
               className="from-primary to-primary/80 hover:from-primary hover:to-primary focus-visible:ring-primary/50 disabled:from-muted disabled:to-muted disabled:text-muted-foreground h-12 w-full rounded-xl bg-gradient-to-r text-base font-medium shadow-lg disabled:opacity-100 disabled:shadow-none sm:h-14"
@@ -246,7 +278,7 @@ export function MediaUploadForm({
               ) : (
                 <>
                   <Upload className="mr-2 h-5 w-5" />
-                  {submitLabel}
+                  {batch.jobId ? "Review uploads" : submitLabel}
                 </>
               )}
             </Button>
@@ -254,6 +286,18 @@ export function MediaUploadForm({
         </form>
       </Form>
 
+      {showBatchDialog && (
+        <BatchUploadProgress
+          batch={batch}
+          files={upload.selectedFiles}
+          onBack={() => {
+            if (!batch.jobId) batch.reset();
+            setBatchDialogDismissed(true);
+          }}
+          onReset={upload.resetForm}
+          onStarted={upload.finishBatchUpload}
+        />
+      )}
       <RetentionDisclaimer />
     </MotionDiv>
   );

@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { useAuthActions } from "@/features/auth/hooks/useAuthActions";
+import { useAuthActions } from "@/shared/session/hooks/useAuthActions";
 
 function LogoutPage() {
   const { signOut } = useAuthActions();

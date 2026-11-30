@@ -6,12 +6,18 @@
  * Separate from draft-storage.ts - this is for upload retry queue only.
  */
 
-import { openDB } from 'idb';
+import { openDB, unwrap } from 'idb';
 import { getStorageLimits } from './audio-compression';
+import { recordingDatabaseName } from './recording-storage-scope';
+import { getRememberedUser } from './offline-template-store';
+import { migrateLegacyRecordings } from './recording-storage-migration';
+import { validateUploadCompletion } from './upload-completion-receipt';
 import type { DBSchema, IDBPDatabase } from 'idb';
 import type { AudioUploadMetadata } from '@/types/audio-upload';
+import type { QueuedUploadCompletion, UploadedBlobCompletion } from './upload-completion-receipt';
+import { featureEvent, newActionId } from "@/lib/telemetry";
 
-const DB_NAME = 'CommunityBriefUploadQueue';
+const DB_NAME = 'SonicBriefUploadQueue';
 const DB_VERSION = 1;
 const STORE_NAME = 'pending-uploads';
 const MAX_RETRY_COUNT = 5;
@@ -38,6 +44,8 @@ export interface QueuedRecording {
   createdAt: number;
   lastAttempt?: number;
   error?: string;
+  uploadOwner?: string;
+  completionReceipt?: QueuedUploadCompletion;
 }
 
 interface UploadQueueDB extends DBSchema {
@@ -72,8 +80,8 @@ export function calculateUploadTimeout(fileSizeBytes: number): number {
 /**
  * Initialize and get database instance
  */
-async function getDB(): Promise<IDBPDatabase<UploadQueueDB>> {
-  return openDB<UploadQueueDB>(DB_NAME, DB_VERSION, {
+async function getDB(accountId?: string): Promise<IDBPDatabase<UploadQueueDB>> {
+  const scopedDb = await openDB<UploadQueueDB>(accountId ? `${DB_NAME}:${encodeURIComponent(accountId)}` : recordingDatabaseName(DB_NAME), DB_VERSION, {
     upgrade(db) {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
@@ -82,6 +90,15 @@ async function getDB(): Promise<IDBPDatabase<UploadQueueDB>> {
       }
     },
   });
+  // Cleanup from a signed-out upload must use its existing DB without migrating another session.
+  if (accountId && getRememberedUser()?.user_id !== accountId) return scopedDb;
+  try {
+    await migrateLegacyRecordings(DB_NAME, STORE_NAME, unwrap(scopedDb));
+    return scopedDb;
+  } catch (error) {
+    scopedDb.close();
+    throw error;
+  }
 }
 
 /**
@@ -129,7 +146,7 @@ export async function queueRecording(
   const recording: QueuedRecording = {
     id,
     blob: queuedBlob,
-    metadata,
+    metadata: { ...metadata, uploadMetadata: { ...metadata.uploadMetadata, activity_action_id: metadata.uploadMetadata?.activity_action_id ?? newActionId() } },
     status: 'pending',
     retryCount: 0,
     createdAt: Date.now(),
@@ -137,48 +154,23 @@ export async function queueRecording(
 
   await db.add(STORE_NAME, recording);
   
+  featureEvent("offline_queue", "succeeded", { milestone: "queued", template_id: metadata.subcategoryId }, recording.metadata.uploadMetadata?.activity_action_id);
   return id;
 }
 
 /**
  * Get all pending recordings from the queue
- * Excludes items currently being uploaded unless they've timed out
+ * Uploading items are visible only to the account lock holder recovering interrupted work.
  */
-export async function getPendingRecordings(): Promise<Array<QueuedRecording>> {
-  const db = await getDB();
-  const now = Date.now();
-  
-  // Get pending recordings
+export async function getPendingRecordings(recoverInterrupted = false, accountId?: string): Promise<Array<QueuedRecording>> {
+  const db = await getDB(accountId);
   const recordings = await db.getAllFromIndex(STORE_NAME, 'by-status', 'pending');
-  
-  // Get items in uploading state
-  const uploading = await db.getAllFromIndex(STORE_NAME, 'by-status', 'uploading');
-  
-  // Reset items stuck in uploading state past timeout (using size-based calculation)
-  const stuckItems: Array<QueuedRecording> = [];
-  for (const item of uploading) {
-    const uploadDuration = now - (item.lastAttempt || item.createdAt);
-    const timeout = calculateUploadTimeout(item.blob.size);
-    
-    if (uploadDuration > timeout) {
-      const timeoutMinutes = (timeout / 1000 / 60).toFixed(1);
-      const durationMinutes = (uploadDuration / 1000 / 60).toFixed(1);
-      console.warn(
-        `[pwa-queue] Recording stuck in uploading state for ${durationMinutes}min (timeout: ${timeoutMinutes}min, size: ${(item.blob.size / 1024 / 1024).toFixed(1)}MB), resetting:`,
-        item.id
-      );
-      item.status = 'pending'; // Reset to pending so it can be retried
-      await db.put(STORE_NAME, item);
-      stuckItems.push(item);
-    }
-  }
-  
-  // Also get failed recordings that haven't exceeded retry limit
   const failed = await db.getAllFromIndex(STORE_NAME, 'by-status', 'failed');
   const retryable = failed.filter(r => r.retryCount < MAX_RETRY_COUNT);
-  
-  // Return pending + retryable + stuck items (but not currently uploading)
-  return [...recordings, ...retryable, ...stuckItems].sort((a, b) => a.createdAt - b.createdAt);
+  // Only the account lock holder may reclaim an interrupted upload. Queue reads never change its state.
+  const interrupted = recoverInterrupted
+    ? await db.getAllFromIndex(STORE_NAME, 'by-status', 'uploading') : [];
+  return [...recordings, ...retryable, ...interrupted].sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /**
@@ -192,54 +184,75 @@ export async function getQueuedCount(): Promise<number> {
   const failed = await db.getAllFromIndex(STORE_NAME, 'by-status', 'failed');
   const retryable = failed.filter(r => r.retryCount < MAX_RETRY_COUNT).length;
   
-  return pending + retryable;
+  // Include interrupted uploads so a later lock holder can recover after a tab closes.
+  const uploading = await db.countFromIndex(STORE_NAME, 'by-status', 'uploading');
+  return pending + retryable + uploading;
 }
 
 /**
  * Mark recording as successfully uploaded and remove from queue
  */
-export async function markRecordingUploaded(id: string): Promise<void> {
-  const db = await getDB();
-  await db.delete(STORE_NAME, id);
-  console.debug('[pwa-queue] Recording uploaded, removed from queue:', id);
+export interface QueueUploadOwner { accountId: string; owner: string }
+
+/** A completion POST is safe only after its exact source identity is durable. */
+export async function setRecordingCompletionReceipt(
+  id: string,
+  receipt: UploadedBlobCompletion,
+  ownership: QueueUploadOwner,
+): Promise<void> {
+  validateUploadCompletion(receipt);
+  if (getRememberedUser()?.user_id !== ownership.accountId) {
+    throw new Error('The upload account changed before completion could be saved.');
+  }
+  const db = await getDB(ownership.accountId);
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  const recording = await tx.store.get(id);
+  if (getRememberedUser()?.user_id !== ownership.accountId ||
+      !recording || recording.status !== 'uploading' || recording.uploadOwner !== ownership.owner) {
+    throw new Error('Upload ownership changed before completion could be saved.');
+  }
+  await tx.store.put({ ...recording, completionReceipt: { ...receipt, accountId: ownership.accountId } });
+  await tx.done;
 }
 
-/**
- * Mark recording as failed and increment retry count
- */
-export async function markRecordingFailed(id: string, error: string): Promise<void> {
-  const db = await getDB();
-  const recording = await db.get(STORE_NAME, id);
-  
-  if (recording) {
-    recording.status = 'failed';
-    recording.retryCount += 1;
-    recording.lastAttempt = Date.now();
-    recording.error = error;
-    
-    await db.put(STORE_NAME, recording);
-    
-    console.debug(`[pwa-queue] Recording failed (attempt ${recording.retryCount}/${MAX_RETRY_COUNT}):`, id);
-    
-    // If max retries exceeded, notify user
-    if (recording.retryCount >= MAX_RETRY_COUNT) {
-      console.error('[pwa-queue] Recording exceeded max retries:', id);
-    }
+/** Bind sync writes to the original account and fence stale upload attempts. */
+async function updateOwnedRecording(
+  id: string,
+  ownership: QueueUploadOwner | undefined,
+  update: (recording: QueuedRecording) => QueuedRecording | null,
+  claimFrom?: { owner?: string },
+): Promise<void> {
+  const db = await getDB(ownership?.accountId);
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  const recording = await tx.store.get(id);
+  if (recording && (!ownership || (claimFrom ? recording.uploadOwner === claimFrom.owner : recording.uploadOwner === ownership.owner))) {
+    const updated = update(recording);
+    if (updated) await tx.store.put(updated);
+    else await tx.store.delete(id);
   }
+  await tx.done;
 }
 
-/**
- * Update recording status to uploading
- */
-export async function markRecordingUploading(id: string): Promise<void> {
-  const db = await getDB();
-  const recording = await db.get(STORE_NAME, id);
-  
-  if (recording) {
-    recording.status = 'uploading';
-    recording.lastAttempt = Date.now();
-    await db.put(STORE_NAME, recording);
-  }
+export async function markRecordingUploaded(id: string, ownership?: QueueUploadOwner): Promise<void> {
+  await updateOwnedRecording(id, ownership, () => null);
+}
+
+export async function markRecordingFailed(id: string, error: string, ownership?: QueueUploadOwner): Promise<void> {
+  await updateOwnedRecording(id, ownership, recording => ({
+    ...recording, status: 'failed', retryCount: recording.retryCount + 1,
+    lastAttempt: Date.now(), error,
+  }));
+}
+
+export async function releaseRecordingUpload(id: string, ownership: QueueUploadOwner): Promise<void> {
+  await updateOwnedRecording(id, ownership, recording => recording.status === 'uploading'
+    ? { ...recording, status: 'pending', uploadOwner: undefined } : recording);
+}
+
+export async function markRecordingUploading(id: string, ownership?: QueueUploadOwner, previousOwner?: string): Promise<void> {
+  await updateOwnedRecording(id, ownership, recording => ({
+    ...recording, status: 'uploading', lastAttempt: Date.now(), uploadOwner: ownership?.owner,
+  }), { owner: previousOwner });
 }
 
 /**
@@ -250,23 +263,41 @@ export async function getQueuedRecording(id: string): Promise<QueuedRecording | 
   return await db.get(STORE_NAME, id);
 }
 
-/**
- * Clear all completed uploads (for cleanup)
- */
+/** Failed uploads remain stored until explicitly removed or successfully uploaded. */
 export async function clearCompletedRecordings(): Promise<void> {
+  // Retained for existing callers; retry exhaustion is not completion.
+}
+
+/** All retained uploads, including active and exhausted attempts, for display. */
+export async function getQueuedRecordings(): Promise<Array<QueuedRecording>> {
   const db = await getDB();
-  
-  // Remove recordings that have been uploaded or exceeded max retries
-  const all = await db.getAll(STORE_NAME);
-  const toRemove = all.filter(r => 
-    r.status === 'failed' && r.retryCount >= MAX_RETRY_COUNT
-  );
-  
-  for (const recording of toRemove) {
-    await db.delete(STORE_NAME, recording.id);
+  return (await db.getAll(STORE_NAME)).sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export async function getRetainedRecordingCount(): Promise<number> {
+  const db = await getDB();
+  return db.count(STORE_NAME);
+}
+
+/** A manual retry starts another bounded retry cycle without changing the source. */
+export async function retryFailedRecordings(recordingId?: string): Promise<void> {
+  const db = await getDB();
+  const transaction = db.transaction(STORE_NAME, 'readwrite');
+  const failed = await transaction.store.index('by-status').getAll('failed');
+  for (const recording of failed) {
+    if (recordingId && recording.id !== recordingId) continue;
+    await transaction.store.put({ ...recording, status: 'pending', retryCount: 0, error: undefined });
   }
-  
-  console.debug('[pwa-queue] Cleaned up completed recordings:', toRemove.length);
+  await transaction.done;
+}
+
+export async function removeQueuedRecording(id: string): Promise<void> {
+  const db = await getDB();
+  const transaction = db.transaction(STORE_NAME, 'readwrite');
+  const recording = await transaction.store.get(id);
+  if (recording?.status === 'uploading') throw new Error('Wait for the upload to finish before removing this recording.');
+  await transaction.store.delete(id);
+  await transaction.done;
 }
 
 /**

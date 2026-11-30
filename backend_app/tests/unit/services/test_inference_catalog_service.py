@@ -187,8 +187,8 @@ def test_parameter_types_are_strict(kind, value):
         "background",
     ],
 )
-def test_admin_arguments_cannot_replace_managed_request_fields(reserved):
-    with pytest.raises(ValueError, match="managed by Community Brief"):
+def test_admin_arguments_cannot_replace_sonic_request_fields(reserved):
+    with pytest.raises(ValueError, match="managed by Sonic"):
         CatalogModel(
             key="new",
             display_name="New",

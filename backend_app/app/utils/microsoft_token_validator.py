@@ -12,6 +12,7 @@ It validates:
 
 from typing import Dict, Any, Optional, Sequence
 from datetime import UTC, datetime
+from threading import Lock
 import jwt
 from jwt import PyJWKClient
 from jwt.exceptions import (
@@ -70,11 +71,12 @@ class MicrosoftTokenValidator:
         self.allowed_client_ids = [client for client in (allowed_client_ids or []) if client]
         self.jwks_timeout_seconds = jwks_timeout_seconds
         
-        # Initialize PyJWKClient for fetching and caching Microsoft's public keys
+        self._jwks_lock = Lock()
+        # Cache the whole key set with an expiry. Per-key caching never expires
+        # in PyJWT and would keep removed keys alive in this shared validator.
         self.jwks_client = PyJWKClient(
             self.JWKS_URI,
-            cache_keys=True,
-            max_cached_keys=16,
+            cache_keys=False,
             cache_jwk_set=True,
             lifespan=jwks_cache_ttl,
             timeout=jwks_timeout_seconds,
@@ -108,7 +110,8 @@ class MicrosoftTokenValidator:
         try:
             # Get the signing key from the JWT header
             # This fetches the public key from Microsoft's JWKS endpoint
-            signing_key = self.jwks_client.get_signing_key_from_jwt(token)
+            with self._jwks_lock:
+                signing_key = self.jwks_client.get_signing_key_from_jwt(token)
             
             # Build validation options
             options = {

@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 
 import { getFileType } from "./documentViewerAttempts";
+import type { SourceNavigation } from "@/features/uploads/recording/MarkdownRenderer";
 import type { ErrorInfo, ReactNode } from "react";
 import { MarkdownRenderer } from "@/features/uploads/recording/MarkdownRenderer";
 import { Button } from "@/components/ui/button";
@@ -144,6 +145,7 @@ type MammothModule = {
 };
 
 interface LazyDocumentViewerProps {
+  sourceNavigation?: SourceNavigation;
   analysisText: string;
   analysisUpdateKey?: number;
   analysisFilePath?: string;
@@ -182,6 +184,7 @@ function LazyDocumentViewerInner({
   analysisFilePath,
   activeAnalysisFilePath: providedActiveAnalysisFilePath,
   shouldUseProvidedText = true,
+  sourceNavigation,
   isEditing: controlledIsEditing,
   saveRequestKey = 0,
   onEditingChange,
@@ -397,7 +400,7 @@ function LazyDocumentViewerInner({
                   isContentChanging ? "shadow-primary/20 animate-pulse" : ""
                 }`}
               >
-                <MarkdownRenderer content={fullContent} />
+                <MarkdownRenderer content={fullContent} sourceNavigation={sourceNavigation} />
               </div>
             </div>
           ) : (

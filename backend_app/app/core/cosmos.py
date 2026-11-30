@@ -1,6 +1,8 @@
 import asyncio
 from typing import Optional, Dict
 
+import aiohttp
+from azure.core.pipeline.transport import AioHttpTransport
 from azure.core.exceptions import AzureError
 from fastapi import Request
 
@@ -10,10 +12,28 @@ from azure.identity.aio import DefaultAzureCredential as AsyncDefaultAzureCreden
 
 from .config import AppConfig
 from .logging import get_logger
+from .database_cost import collect_database_cost, cost_diagnostics_enabled
 
 logger = get_logger(__name__)
 
 COSMOS_AVAILABILITY_ERRORS = (RuntimeError, OSError, ValueError, TypeError, AttributeError)
+COSMOS_MAX_HEADER_SIZE = 32768
+
+
+class CosmosAioHttpTransport(AioHttpTransport):
+    """Aiohttp transport sized for Cosmos query-plan and continuation headers."""
+
+    async def open(self):
+        if not self.session and not self._has_been_opened:
+            self.session = aiohttp.ClientSession(
+                trust_env=self._use_env_settings,
+                cookie_jar=aiohttp.DummyCookieJar(),
+                auto_decompress=False,
+                max_line_size=COSMOS_MAX_HEADER_SIZE,
+                max_field_size=COSMOS_MAX_HEADER_SIZE,
+            )
+        await super().open()
+
 
 # === Database Service ===
 class CosmosService:
@@ -110,7 +130,9 @@ class CosmosService:
             self._client = AsyncCosmosClient(
                 url=endpoint,
                 credential=extracted_key,
-                consistency_level=ConsistencyLevel.Session  # Good balance: fast reads + strong consistency
+                consistency_level=ConsistencyLevel.Session,  # Good balance: fast reads + strong consistency
+                raw_response_hook=collect_database_cost if cost_diagnostics_enabled() else None,
+                transport=CosmosAioHttpTransport(session_owner=True),
             )
         else:
             # No key present; fall back to DefaultAzureCredential for managed identity / CLI-based auth
@@ -126,7 +148,9 @@ class CosmosService:
                 self._client = AsyncCosmosClient(
                     url=endpoint,
                     credential=credential,
-                    consistency_level=ConsistencyLevel.Session
+                    consistency_level=ConsistencyLevel.Session,
+                    raw_response_hook=collect_database_cost if cost_diagnostics_enabled() else None,
+                    transport=CosmosAioHttpTransport(session_owner=True),
                 )
             except CosmosHttpResponseError as ex:
                 logger.error(
@@ -319,10 +343,6 @@ class CosmosService:
                 )
         return self._containers[container_name]
     
-    @property
-    def sessions_container(self):
-        """Provide sessions container reference (user sessions)."""
-        return self.get_container("user_sessions")
     
     @property
     def audit_container(self):

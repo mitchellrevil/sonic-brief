@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
 import { MotionDiv } from "@/components/ui/motion";
-import { UserDetails } from "@/features/users/ui/user-details/UserDetails";
+import { UserDetails } from "@/workflows/user-management/ui/UserDetails";
 import { fadeInUp } from "@/lib/motion";
 import { PermissionLevel } from "@/types/permissions";
 

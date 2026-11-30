@@ -1,5 +1,5 @@
-import type { SessionRecord } from "@/types/api";
 import type { PermissionLevel } from "@/types/permissions";
+import type { UserAnalytics } from "@/types/api/user-analytics";
 import { httpClient } from "@/shared/api/client/httpClient";
 import {
   EXPORT_USERS_API,
@@ -42,6 +42,8 @@ export type User = {
   full_name?: string | null;
   email: string;
   permission: PermissionLevel;
+  editor_usage_agreement_accepted?: boolean;
+  editor_usage_agreement_accepted_at?: string | null;
   transcription_method?: "AZURE_AI_SPEECH" | "GPT4O_AUDIO";
   date?: string;
   business_unit_ids?: Array<string>;
@@ -116,30 +118,6 @@ export interface UserSearchResponse {
   limit: number;
   offset: number;
   has_more: boolean;
-}
-
-export interface UserAnalytics {
-  user_id: string;
-  period_days: number;
-  start_date: string;
-  end_date: string;
-  analytics: {
-    transcription_stats: {
-      total_minutes: number;
-      total_jobs: number;
-      average_job_duration: number;
-    };
-    activity_stats: {
-      jobs_created: number;
-      last_activity: string | null;
-    };
-    usage_patterns: {
-      most_active_hours: Array<number>;
-      most_used_transcription_method: string | null;
-      file_upload_count: number;
-      text_input_count: number;
-    };
-  };
 }
 
 export interface UserDetails {
@@ -288,6 +266,32 @@ export async function updateUserPermission(userId: string, permission: Permissio
   return response.data;
 }
 
+export interface EditorUsageAgreementState {
+  editor_usage_agreement_accepted: boolean;
+  editor_usage_agreement_accepted_at: string | null;
+}
+
+export async function resetEditorUsageAgreement(
+  userId: string,
+): Promise<EditorUsageAgreementState> {
+  const response = await httpClient.post<{
+    data?: EditorUsageAgreementState | null;
+  }>(
+    `${USER_MANAGEMENT_API}/${encodeURIComponent(userId)}/editor-usage-agreement/reset`,
+  );
+  const agreement = response.data.data;
+
+  if (
+    !agreement ||
+    agreement.editor_usage_agreement_accepted !== false ||
+    agreement.editor_usage_agreement_accepted_at !== null
+  ) {
+    throw new Error("Invalid agreement reset response from server");
+  }
+
+  return agreement;
+}
+
 export async function changeUserPassword(userId: string, newPassword: string): Promise<{ status: number; message: string }> {
   const response = await httpClient.patch(`${USER_MANAGEMENT_API}/${userId}/password`, {
     new_password: newPassword,
@@ -403,152 +407,6 @@ export async function getUserAuditLogs(userId: string, days: number = 30): Promi
     params: { days, include_audit: true },
   });
   return response.data;
-}
-
-export interface UserSessionSummaryResponse {
-  user_id: string;
-  period_days: number;
-  session_summary: {
-    total_sessions: number;
-    active_sessions: number;
-    total_activity_events: number;
-    total_requests: number;
-    average_session_duration: number;
-  };
-  query_timestamp: string;
-}
-
-export interface UserSessionsResponse {
-  user_id: string;
-  period_days: number;
-  start_date?: string;
-  end_date?: string;
-  summary: {
-    total_sessions: number;
-    active_sessions: number;
-    expired_sessions: number;
-    closed_sessions: number;
-  };
-  items: Array<SessionRecord>;
-  total: number;
-  limit: number;
-  offset: number;
-}
-
-export interface UserSessionAnalyticsResponse {
-  user_id: string;
-  period_days: number;
-  total_sessions: number;
-  fetched_sessions: number;
-  session_timeline: Array<{
-    session_id: string;
-    start_time: string;
-    end_time?: string;
-    duration_minutes?: number;
-    status?: string;
-    activity_count?: number;
-    client_info?: {
-      browser?: string;
-      platform?: string;
-      ip_address?: string;
-    };
-  }>;
-  performance_metrics?: {
-    total_requests?: number;
-    total_activity_events?: number;
-    average_session_duration?: number;
-    longest_session_duration?: number;
-    shortest_session_duration?: number;
-    sessions_by_status?: Record<string, number>;
-  };
-  usage_analytics?: {
-    browser_distribution?: Record<string, number>;
-    platform_distribution?: Record<string, number>;
-  };
-}
-
-export interface UserActivityPatternsResponse {
-  user_id: string;
-  period_days: number;
-  activity_patterns: {
-    peak_hours: Record<string, number>;
-    browser_distribution: Record<string, number>;
-    platform_distribution: Record<string, number>;
-    session_patterns: Record<string, number>;
-  };
-  query_timestamp: string;
-}
-
-export async function getUserSessionSummary(userId: string, days: number = 30): Promise<UserSessionSummaryResponse> {
-  const response = await httpClient.get(`${USER_ANALYTICS_API}/${userId}/session-summary`, {
-    params: { days },
-  });
-  const data = response.data;
-
-  return {
-    user_id: data.user_id,
-    period_days: data.period_days,
-    session_summary: {
-      total_sessions: data.summary?.total_sessions ?? 0,
-      active_sessions: data.summary?.active_sessions ?? 0,
-      total_activity_events: data.summary?.total_activity_events ?? 0,
-      total_requests: data.summary?.total_requests ?? 0,
-      average_session_duration: data.summary?.average_session_duration ?? 0,
-    },
-    query_timestamp: data.query_timestamp || new Date().toISOString(),
-  };
-}
-
-export async function getUserSessions(
-  userId: string,
-  params: { days?: number; status?: string; limit?: number; offset?: number } = {}
-): Promise<UserSessionsResponse> {
-  const response = await httpClient.get(`${USER_ANALYTICS_API}/${userId}/sessions`, {
-    params: {
-      days: params.days ?? 30,
-      status: params.status || undefined,
-      limit: params.limit ?? 50,
-      offset: params.offset ?? 0,
-    },
-  });
-  return response.data;
-}
-
-export async function getUserSessionAnalytics(
-  userId: string,
-  params: { days?: number; limit?: number; offset?: number } = {}
-): Promise<UserSessionAnalyticsResponse> {
-  const response = await httpClient.get(`${USER_ANALYTICS_API}/${userId}/session-analytics`, {
-    params: {
-      days: params.days ?? 30,
-      limit: params.limit ?? 200,
-      offset: params.offset ?? 0,
-    },
-  });
-  return response.data;
-}
-
-export async function getUserActivityPatterns(userId: string, days: number = 30): Promise<UserActivityPatternsResponse> {
-  const response = await httpClient.get(`${USER_ANALYTICS_API}/${userId}/session-analytics`, {
-    params: { days },
-  });
-  const data = response.data;
-
-  return {
-    user_id: data.user_id,
-    period_days: data.period_days,
-    activity_patterns: {
-      peak_hours: data.usage_analytics?.hourly_distribution || {},
-      browser_distribution: data.usage_analytics?.browser_distribution || {},
-      platform_distribution: data.usage_analytics?.platform_distribution || {},
-      session_patterns: {
-        brief_sessions: data.engagement_metrics?.brief_sessions || 0,
-        medium_sessions: data.engagement_metrics?.medium_active_sessions || 0,
-        extended_sessions: data.engagement_metrics?.highly_active_sessions || 0
-      }
-    },
-    query_timestamp: new Date().toISOString()
-  };
 }
 
 

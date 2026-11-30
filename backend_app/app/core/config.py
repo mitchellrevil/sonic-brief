@@ -33,8 +33,9 @@ class AppConfig(BaseSettings):
     # Environment
     environment: str = Field("development", validation_alias=AliasChoices("ENVIRONMENT"))
     debug: bool = Field(False, validation_alias=AliasChoices("DEBUG"))
-    app_name: str = Field("Community Brief API", validation_alias=AliasChoices("APP_NAME"))
+    app_name: str = Field("Sonic Brief API", validation_alias=AliasChoices("APP_NAME"))
     app_version: str = Field("1.0.0", validation_alias=AliasChoices("APP_VERSION"))
+    teams_recordings_enabled: bool = Field(False, validation_alias=AliasChoices("VITE_ENABLE_TEAMS_RECORDINGS"))
     
     # Cosmos DB (temporary optional for minimal server testing)
     cosmos_endpoint: Optional[str] = Field(
@@ -139,7 +140,7 @@ class AppConfig(BaseSettings):
     # Caching
     redis_url: Optional[str] = Field(None, validation_alias=AliasChoices("REDIS_URL"))
     cache_type: str = Field("memory", validation_alias=AliasChoices("CACHE_TYPE"))
-    cache_key_prefix: str = Field("community_brief:permission:", validation_alias=AliasChoices("CACHE_KEY_PREFIX"))
+    cache_key_prefix: str = Field("sonic_brief:permission:", validation_alias=AliasChoices("CACHE_KEY_PREFIX"))
     cache_ttl: int = Field(300, validation_alias=AliasChoices("CACHE_TTL"))
 
     @field_validator("debug", mode="before")
@@ -171,7 +172,7 @@ class AppConfig(BaseSettings):
             "jobs": f"{self.cosmos_prefix}jobs",
             "prompts": f"{self.cosmos_prefix}prompts",
             "analytics": f"{self.cosmos_prefix}analytics",
-            "user_sessions": f"{self.cosmos_prefix}user_sessions",
+            "activity": f"{self.cosmos_prefix}activity",
             "audit_logs": f"{self.cosmos_prefix}audit_logs",
         }
     

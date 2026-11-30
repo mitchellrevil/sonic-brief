@@ -460,7 +460,7 @@ code {
   
   /* Prevent horizontal overflow on mobile */
   html, body {
-    overflow-x: hidden;
+    overflow-x: clip;
     max-width: 100vw;
   }
   

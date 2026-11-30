@@ -4,6 +4,7 @@
  * Creates configured axios instances with auth and error interceptors attached.
  */
 import axios from "axios";
+import { isSessionDestination } from "./destination";
 
 
 import { createAuthInterceptor } from "./interceptors/authInterceptor";
@@ -31,6 +32,7 @@ export function createClient(options: CreateClientOptions = {}): AxiosInstance {
 
   const authInterceptor = createAuthInterceptor({
     retryClient: client,
+    shouldAttachAuth: isSessionDestination,
   });
 
   client.interceptors.request.use(authInterceptor.request);

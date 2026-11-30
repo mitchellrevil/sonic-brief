@@ -58,6 +58,7 @@ export const BUSINESS_UNIT_BULK_UPDATE_USERS_API = `${BUSINESS_UNITS_API}/bulk-u
 export const USERS_API = `${API_V1_BASE}/users`;
 export const ADD_USER_TO_BUSINESS_UNIT_API = `${USERS_API}/add-to-business-unit`;
 export const SELF_ASSIGN_BUSINESS_UNIT_API = `${USERS_API}/me/business-units`;
+export const EDITOR_USAGE_AGREEMENT_API = `${USERS_API}/me/editor-usage-agreement`;
 export const MY_FAVOURITE_PROMPT_API = (promptId: string) =>
   `${USERS_API}/me/favourite-prompts/${promptId}`;
 
@@ -98,8 +99,6 @@ export const ANALYTICS_DASHBOARD_API = `${ANALYTICS_API}/dashboard`;
 export const USER_ANALYTICS_API = `${ANALYTICS_API}/users`;
 export const USER_MINUTES_API = (userId: string) =>
   `${USER_ANALYTICS_API}/${userId}/minutes`;
-export const ACTIVE_USERS_API = `${ANALYTICS_API}/active-users`;
-export const USER_SESSION_DURATION_API = `${ANALYTICS_API}/user-session-duration`;
 
 export const SYSTEM_HEALTH_API = `${BASE_URL}/health/ready`;
 export const HEALTH_ROOT = `${BASE_URL}/health/`;
@@ -116,6 +115,7 @@ export const EXPORT_USER_PDF_API = (userId: string) =>
 
 export const UPLOAD_API = `${API_V1_BASE}/upload`;
 export const UPLOAD_REQUEST_TOKEN_API = `${UPLOAD_API}/request-token`;
+export const UPLOAD_RENEW_TOKEN_API = `${UPLOAD_API}/renew-token`;
 export const UPLOAD_COMPLETE_API = `${UPLOAD_API}/complete`;
 export const TRANSCRIPTION_API = (jobId: string) =>
   `${JOBS_API}/${jobId}/transcription`;

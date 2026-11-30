@@ -25,6 +25,7 @@ interface UserSelectProps {
   className?: string;
   includeAllOption?: boolean;
   allOptionLabel?: string;
+  ariaLabel?: string;
 }
 
 export function UserSelect({
@@ -35,6 +36,7 @@ export function UserSelect({
   className,
   includeAllOption = true,
   allOptionLabel = "All Users",
+  ariaLabel,
 }: UserSelectProps) {
   const [open, setOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -92,6 +94,7 @@ export function UserSelect({
         <Button
           variant="outline"
           role="combobox"
+          aria-label={ariaLabel}
           aria-expanded={open}
           className={cn(
             "w-[200px] justify-between",

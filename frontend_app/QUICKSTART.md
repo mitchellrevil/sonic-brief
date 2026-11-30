@@ -1,48 +1,30 @@
-# Frontend - Quickstart
+# Frontend quickstart
 
-Minimal steps to run the frontend locally.
+Use the Node.js version in [CI](../azure-pipelines.yml) and the pinned pnpm version in [package.json](package.json).
 
-Prereqs
-- Node.js 20.19.x (verify `node --version`)
-- pnpm (install via `npm install -g pnpm`)
-- Backend API URL (running locally or accessible) for `VITE_API_URL`
+From `frontend_app/`:
 
-Install
-```bash
-cd frontend_app
-pnpm install
+```sh
+pnpm install --frozen-lockfile
 ```
 
-Local vars (minimal `.env`)
-- Copy `.env.example` to `.env` and set the essential values:
+For a signed-in local run, create `.env.local` with your development values:
+
 ```ini
-VITE_API_URL="http://localhost:8000"
-VITE_CLIENT_ID="<your-client-id>"
-VITE_TENANT_ID="<your-tenant-id>"
-VITE_ENTRA_API_SCOPE="api://<api-app-id>/access_as_user"
-VITE_ENABLE_HELP_PAGE="false"
+VITE_API_URL=http://localhost:8000
+VITE_CLIENT_ID=<your-spa-app-id>
+VITE_TENANT_ID=<your-tenant-id>
+VITE_ENTRA_API_SCOPE=api://<your-api-app-id>/access_as_user
 ```
 
-Run (dev)
-```bash
-pnpm dev
-```
-Open: `http://localhost:3000`
+Configure the matching Entra settings in the API and register `http://localhost:3000/auth-redirect.html` as a SPA redirect URI. Frontend environment variables are included in the browser build, so keep secrets in the API or worker settings.
 
-Build (prod)
-```bash
-pnpm build
-pnpm serve
-```
+Start the development server with `pnpm dev` and open `http://localhost:3000`.
 
-Tests & checks
-```bash
-pnpm test        # unit tests (Vitest)
+```sh
 pnpm run type-check
-pnpm lint
+pnpm test
+pnpm build
 ```
 
-Notes
-- The frontend requires the backend API for upload/analysis features. Set `VITE_API_URL` to the backend address.
-- MSAL / Entra registration is needed to test authentication locally (see `frontend_app/.env.example`).
-- The current app includes the AG-UI analysis chat, prompt agent, shared-job access dialog, and refactored simple upload flow.
+See the [frontend reference](README.md) and [browser test guide](e2e/README.md).

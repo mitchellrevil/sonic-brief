@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type * as Telemetry from "@/lib/telemetry";
 import { saveDraftRecording } from "@/lib/draft-storage";
 import { RecordingInterface } from "@/features/uploads/recording/RecordingInterface";
 
@@ -10,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   audioLevel: 0,
   captureCleanup: vi.fn(),
   createRecordingCapture: vi.fn(),
+  featureEvent: vi.fn(),
+  captureException: vi.fn(),
   fetchAudioBlob: vi.fn(),
   getDraftRecording: vi.fn(),
   interrupted: vi.fn(),
@@ -66,6 +70,13 @@ vi.mock("@/features/recordings/data/api", () => ({
   uploadFile: (...args: Array<unknown>) => mocks.uploadFile(...args),
 }));
 
+vi.mock("@/lib/telemetry", async (importOriginal) => ({
+  ...(await importOriginal<typeof Telemetry>()),
+  featureEvent: (...args: Array<unknown>) => mocks.featureEvent(...args),
+  captureException: (...args: Array<unknown>) => mocks.captureException(...args),
+  exposeFeature: vi.fn(),
+}));
+
 vi.mock("@/lib/ffmpegConvert", () => ({
   concatenateAudioSegments: (...args: Array<unknown>) =>
     mocks.concatenateAudioSegments(...args),
@@ -120,6 +131,7 @@ vi.mock("sonner", () => ({
 
 class MockMediaRecorder {
   static isTypeSupported = () => true;
+  static latest: MockMediaRecorder;
 
   mimeType = "audio/webm";
   state = "inactive";
@@ -130,7 +142,9 @@ class MockMediaRecorder {
   onstart?: () => void;
   onstop?: () => void;
 
-  constructor(_stream: MediaStream, _options?: MediaRecorderOptions) {}
+  constructor(_stream: MediaStream, _options?: MediaRecorderOptions) {
+    MockMediaRecorder.latest = this;
+  }
 
   start() {
     this.state = "recording";
@@ -225,7 +239,9 @@ describe("RecordingInterface", () => {
   });
 
   function renderRecordingInterface(subcategoryOverrides: Record<string, unknown> = {}) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     return render(
+      <QueryClientProvider client={client}>
       <RecordingInterface
         categoryId="cat-1"
         subcategoryId="sub-1"
@@ -244,7 +260,8 @@ describe("RecordingInterface", () => {
         }
         onBack={mocks.onBack}
         onUploadComplete={mocks.onUploadComplete}
-      />,
+      />
+      </QueryClientProvider>,
     );
   }
 
@@ -515,7 +532,7 @@ describe("RecordingInterface", () => {
 
     expect(screen.getByText("Recording consent")).toBeInTheDocument();
     expect(
-      screen.getByText(/I am using Community Brief tool to record/),
+      screen.getByText(/I am using Sonic Brief tool to record/),
     ).toBeInTheDocument();
     expect(mocks.createRecordingCapture).not.toHaveBeenCalled();
   });
@@ -743,6 +760,31 @@ describe("RecordingInterface", () => {
       expect(screen.getByRole("button", { name: "Submit Recording" })).toBeEnabled();
     });
     expect(mocks.interrupted).toHaveBeenCalledTimes(1);
+    expect(mocks.featureEvent).toHaveBeenCalledWith("recording_normal", "cancelled", {}, expect.any(String));
+    expect(mocks.featureEvent).not.toHaveBeenCalledWith("recording_normal", "succeeded", { milestone: "completed" }, expect.any(String));
+  });
+
+  it("records capture errors without counting preserved partial audio as completion", async () => {
+    const user = userEvent.setup();
+    renderRecordingInterface();
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    const error = new DOMException("Synthetic capture failure", "NotReadableError");
+    act(() => MockMediaRecorder.latest.onerror?.({ error }));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(screen.getByRole("button", { name: "Submit Recording" })).toBeEnabled();
+    expect(mocks.captureException).toHaveBeenCalledTimes(1);
+    expect(mocks.featureEvent).toHaveBeenCalledWith("recording_normal", "failed", {}, expect.any(String));
+    expect(mocks.featureEvent).not.toHaveBeenCalledWith("recording_normal", "succeeded", { milestone: "completed" }, expect.any(String));
+  });
+
+  it("records leaving a capture as cancellation using the selected mode", async () => {
+    const user = userEvent.setup();
+    const view = renderRecordingInterface();
+    await user.click(screen.getByRole("button", { name: /hybrid/i }));
+    await user.click(screen.getByRole("button", { name: "Start" }));
+    view.unmount();
+    expect(mocks.featureEvent).toHaveBeenCalledWith("recording_hybrid", "cancelled", {}, expect.any(String));
+    expect(mocks.featureEvent).not.toHaveBeenCalledWith("recording_hybrid", "succeeded", { milestone: "completed" }, expect.any(String));
   });
 
   it("keeps voice isolation off by default for hybrid mode and uploads hybrid metadata", async () => {

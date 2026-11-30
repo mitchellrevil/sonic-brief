@@ -48,10 +48,9 @@ describe("streamChatResponse", () => {
 
     expect(body.messages).toEqual(snapshot);
     expect(body.resume).toEqual({
-      id: "patch-1",
+      id: "approval-1",
       value: {
         accepted: true,
-        function_call_id: "patch-1",
       },
     });
   });

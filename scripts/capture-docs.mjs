@@ -119,7 +119,7 @@ const context = await browser.newContext({
   serviceWorkers: "block",
 });
 await context.addInitScript(() => {
-  localStorage.setItem("community-install-guidance-dismissed", "true");
+  localStorage.setItem("sonic-install-guidance-dismissed", "true");
   localStorage.setItem("theme", "light");
 });
 const requests = [];
@@ -161,6 +161,7 @@ await context.route("**/*", async (route) => {
 });
 const page = await context.newPage();
 page.setDefaultTimeout(15000);
+page.setDefaultNavigationTimeout(60000);
 page.on("pageerror", (error) => console.error("PAGE ERROR:", error.message));
 async function capture(name) {
   await page.evaluate(() => {
@@ -171,15 +172,11 @@ async function capture(name) {
   });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(650); // Let route transitions and responsive layout settle.
-  if (page.viewportSize().width >= 768)
-    await page
-      .getByRole("img", { name: "Community Brief", exact: true })
-      .first()
-      .waitFor();
-  if (await page.locator('img[src="/logo.png"]').count())
-    throw new Error(
-      "The obsolete logo is still present; capture the current branding.",
-    );
+  if (page.viewportSize().width >= 768) {
+    const brand = page.locator('img[src="/sidebar-brand.svg"]');
+    await brand.waitFor();
+    await brand.evaluate((image) => image.decode());
+  }
   if (await page.getByText("An error occurred", { exact: true }).count())
     throw new Error("Resolve the fixture error before publishing screenshots.");
   await page.screenshot({ path: `${out}/${name}.png`, animations: "disabled" });

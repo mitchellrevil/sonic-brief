@@ -55,7 +55,7 @@ async def login_for_access_token(
 async def get_current_auth_profile(
     current_user: Dict[str, Any] = Depends(get_current_user_dep),
 ):
-    """Return the authenticated Community Brief user resolved from Entra or password auth."""
+    """Return the authenticated Sonic Brief user resolved from Entra or password auth."""
     business_unit_id = current_user.get("business_unit_id")
     business_unit_ids = current_user.get("business_unit_ids", [])
     if not business_unit_ids and business_unit_id:
@@ -73,6 +73,14 @@ async def get_current_auth_profile(
             "business_unit_ids": business_unit_ids,
             "business_unit_names": current_user.get("business_unit_names", []),
             "auth_source": current_user.get("auth_source", "entra"),
+            "editor_usage_agreement_accepted": current_user.get(
+                "editor_usage_agreement_accepted",
+                False,
+            )
+            is True,
+            "editor_usage_agreement_accepted_at": current_user.get(
+                "editor_usage_agreement_accepted_at"
+            ),
         },
     }
 

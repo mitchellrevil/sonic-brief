@@ -88,6 +88,20 @@ class JobRouteWorkflowService:
         if not check_job_access(job, current_user, "view"):
             raise PermissionError("Access denied to job")
 
+        if job.get("document_draft") and job.get("user_id") == current_user["id"]:
+            from .document_job_service import DocumentJobService
+            from datetime import timedelta
+            if any(d.get("status") == "uploading" and
+                   datetime.fromisoformat(d["upload_started_at"]) <= datetime.now(UTC) - timedelta(minutes=10)
+                   for d in job.get("documents", [])):
+                job = await DocumentJobService(job_service).settle_interrupted_uploads(job_id, current_user)
+        from ...models.failure_reason import explain_failure, retry_available
+        from ...models.job_status import has_live_processing_claim
+        if job.get("status") in {"failed", "error"}:
+            job["failure"] = job.get("failure") or explain_failure(job.get("error_message", ""))
+            job["can_retry"] = (bool(job.get("file_path"))
+                and not has_live_processing_claim(job)
+                and retry_available(job["failure"], job.get("manual_retry_count", 0)))
         job["is_owned"] = job.get("user_id") == current_user["id"]
         job["user_permission"] = current_user.get("permission")
         job["shared_with_count"] = len(job.get("shared_with", []))
@@ -99,6 +113,7 @@ class JobRouteWorkflowService:
         *,
         job_id: str,
         current_user: Dict[str, Any],
+        document_id: str | None = None,
     ) -> str:
         job_service = self._job_service()
         storage_service = self._storage_service()
@@ -108,10 +123,20 @@ class JobRouteWorkflowService:
         if not check_job_access(job, current_user, "view"):
             raise PermissionError("Access denied to job")
 
+        if document_id:
+            from .document_job_service import DocumentJobService
+            document = DocumentJobService.document(job, document_id)
+            if document["status"] != "processed" or not document.get("text_path"):
+                raise ResourceNotReadyError("This file has no prepared text.")
+            text = await storage_service.download_text_from_blob(document["text_path"])
+            if text is None:
+                raise ResourceNotFoundError("Source text", document_id)
+            return text
+
         # Keep uploaded captions available in their original WebVTT format.
         # The worker stores a separate plain-text derivative for analysis.
         source_path = job.get("file_path") or ""
-        if source_path.split("?", 1)[0].lower().endswith(".vtt"):
+        if len(job.get("documents") or []) <= 1 and source_path.split("?", 1)[0].lower().endswith(".vtt"):
             source_text = await storage_service.download_text_from_blob(source_path)
             if source_text is not None:
                 return source_text
@@ -225,6 +250,8 @@ class JobRouteWorkflowService:
         except ValueError as exc:
             raise ResourceNotReadyError(str(exc), {"job_id": job_id}) from exc
 
+        from ...core.telemetry import emit_feature
+        emit_feature("speaker_edit", "succeeded", user_id=current_user.get("id"), job_id=job_id, milestone="saved")
         return {"status": 200, "transcription": updated_text}
 
     async def update_analysis_document(
@@ -274,6 +301,8 @@ class JobRouteWorkflowService:
             content_type="text/markdown; charset=utf-8",
         )
         updated_job = await job_service.update_analysis_text(job, markdown_content)
+        from ...core.telemetry import emit_feature
+        emit_feature("analysis_edit", "succeeded", user_id=current_user.get("id"), job_id=job_id, milestone="saved")
         return {
             "status": "success",
             "message": "Analysis document updated",

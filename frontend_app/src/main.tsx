@@ -8,8 +8,11 @@ import { routeTree } from "./routeTree.gen";
 import reportWebVitals from "./reportWebVitals.ts";
 import * as TanstackQuery from "@/app/providers/tanstack-query";
 import { AuthProvider } from "@/app/providers/auth";
-import { initializeMsal, msalInstance } from "@/features/auth/lib/msal";
+import { initializeMsal, msalInstance } from "@/shared/session/lib/msal";
 import { initializeInstallPromptCapture } from "@/lib/pwa-install";
+import { captureException, initializeTelemetry, recordBrowserLifecycle, trackNavigation } from "@/lib/telemetry";
+import { TelemetryErrorBoundary } from "@/components/TelemetryErrorBoundary";
+import { getRememberedUser } from "@/lib/offline-template-store";
 
 import "./styles.css";
 import "./lib/scroll-lock-override";
@@ -17,6 +20,7 @@ import "./lib/scroll-lock-override";
 // Capture Edge/Chromium's one-shot install event before authentication delays
 // the signed-in layout and its install controls.
 initializeInstallPromptCapture();
+initializeTelemetry();
 
 // Create a new router instance
 const router = createRouter({
@@ -28,7 +32,9 @@ const router = createRouter({
   scrollRestoration: true,
   defaultStructuralSharing: true,
   defaultPreloadStaleTime: 0,
+  defaultOnCatch: error => captureException(error, {}, { source: "route" }),
 });
+router.subscribe("onResolved", () => trackNavigation(router.state.location.pathname));
 
 // Register the router instance for type safety
 declare module "@tanstack/react-router" {
@@ -47,6 +53,7 @@ if (rootElement && !rootElement.innerHTML) {
       await initializeMsal();
     } catch (error) {
       console.error("[auth] Failed to initialize MSAL", error);
+      captureException(error, {}, { source: "bootstrap" });
     }
 
     root.render(
@@ -54,7 +61,7 @@ if (rootElement && !rootElement.innerHTML) {
         <MsalProvider instance={msalInstance}>
           <TanstackQuery.Provider>
             <AuthProvider>
-              <RouterProvider router={router} />
+              <TelemetryErrorBoundary><RouterProvider router={router} /></TelemetryErrorBoundary>
             </AuthProvider>
           </TanstackQuery.Provider>
         </MsalProvider>
@@ -69,14 +76,22 @@ if (rootElement && !rootElement.innerHTML) {
 if ('serviceWorker' in navigator) {
   registerSW({
     immediate: true,
+    onNeedReload() {
+      recordBrowserLifecycle("worker_reload_requested");
+      window.location.reload();
+    },
     onNeedRefresh() {
+      recordBrowserLifecycle("worker_update_available");
       // Show toast notification when update is available
       import('sonner').then(({ toast }) => {
         toast.info('App update available', {
           description: 'Click to reload and update',
           action: {
             label: 'Reload',
-            onClick: () => window.location.reload(),
+            onClick: () => {
+              recordBrowserLifecycle("manual_reload_requested");
+              window.location.reload();
+            },
           },
           duration: 10000,
         });
@@ -115,19 +130,34 @@ if ('serviceWorker' in navigator) {
             import('./lib/pwa-queue').then(({ getQueuedCount }) => {
               
               let syncingToastShown = false;
+              let syncSessionGeneration = 0;
+              const dismissSyncToast = () => {
+                syncSessionGeneration++;
+                syncingToastShown = false;
+                void import('sonner').then(({ toast }) => toast.dismiss('sync-toast')).catch(captureException);
+              };
+              window.addEventListener('sonic:auth-session-cleared', dismissSyncToast);
 
               // Main sync execution function that handles toasts and calls startSync
               const executeSyncWithToast = async (source: string, showToast: boolean) => {
+                const userId = getRememberedUser()?.user_id;
+                if (!userId) return;
+                const generation = syncSessionGeneration;
+                const isCurrentSession = () => generation === syncSessionGeneration &&
+                  getRememberedUser()?.user_id === userId;
                 if (!(await isSyncNeeded())) {
                   return;
                 }
+                if (!isCurrentSession()) return;
 
                 const count = await getQueuedCount();
+                if (!isCurrentSession()) return;
                 console.debug(`[PWA] ${source}: Starting sync of ${count} queued recording(s)`);
 
                 if (showToast && !syncingToastShown) {
                   syncingToastShown = true;
                   import('sonner').then(({ toast }) => {
+                    if (!isCurrentSession()) return;
                     toast.loading(`Uploading ${count} queued recording${count !== 1 ? 's' : ''}...`, {
                       id: 'sync-toast',
                       duration: Infinity,
@@ -140,6 +170,7 @@ if ('serviceWorker' in navigator) {
 
                   if (showToast) {
                     import('sonner').then(({ toast }) => {
+                      if (!isCurrentSession()) return;
                       toast.dismiss('sync-toast');
                       syncingToastShown = false;
 
@@ -165,9 +196,11 @@ if ('serviceWorker' in navigator) {
                   
                   return result;
                 } catch (err) {
+                  if (!isCurrentSession()) return;
                   console.error(`[PWA] ${source}: Sync failed:`, err);
                   if (showToast) {
                     import('sonner').then(({ toast }) => {
+                      if (!isCurrentSession()) return;
                       toast.dismiss('sync-toast');
                       syncingToastShown = false;
                       toast.error('Upload sync failed. Will retry when connection improves.');
@@ -182,21 +215,28 @@ if ('serviceWorker' in navigator) {
                 if (online) {
                   console.debug('[PWA] Online - triggering debounced sync check');
                   // Use debounced trigger to handle rapid online/offline transitions
-                  triggerSyncDebounced('online-event', () => executeSyncWithToast('online-event', true), true);
+                  void triggerSyncDebounced('online-event', () => executeSyncWithToast('online-event', true), true).catch(captureException);
                 }
               });
               
               // Periodic check (every 30 seconds) - also uses debouncing
               const periodicCheck = setInterval(async () => {
-                if (!(await isSyncNeeded())) {
-                  return;
-                }
+                const userId = getRememberedUser()?.user_id;
+                if (!userId) return;
+                const generation = syncSessionGeneration;
+                try {
+                  if (!(await isSyncNeeded())) {
+                    return;
+                  }
 
-                const online = await isOnline();
-                if (online) {
-                  console.debug('[PWA] Periodic check: Found pending uploads, triggering debounced sync');
-                  // Use debounced trigger for periodic checks too
-                  triggerSyncDebounced('periodic', () => executeSyncWithToast('periodic', false), false);
+                  const online = await isOnline();
+                  if (online && generation === syncSessionGeneration && getRememberedUser()?.user_id === userId) {
+                    console.debug('[PWA] Periodic check: Found pending uploads, triggering debounced sync');
+                    // Use debounced trigger for periodic checks too
+                    await triggerSyncDebounced('periodic', () => executeSyncWithToast('periodic', false), false);
+                  }
+                } catch (error) {
+                  captureException(error);
                 }
               }, 30000); // Check every 30 seconds
               
@@ -204,6 +244,7 @@ if ('serviceWorker' in navigator) {
               window.addEventListener('beforeunload', () => {
                 cleanup();
                 clearInterval(periodicCheck);
+                window.removeEventListener('sonic:auth-session-cleared', dismissSyncToast);
               });
             });
           });

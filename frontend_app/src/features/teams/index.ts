@@ -13,3 +13,5 @@ export type {
   TeamsTranscript,
   TeamsTranscriptBundle,
 } from "./data/types";
+export { useTeamsRecordings } from "./hooks/useTeamsRecordings";
+export type { SelectedTeamsTranscript } from "./hooks/useTeamsRecordings";

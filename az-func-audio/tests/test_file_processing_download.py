@@ -2,72 +2,21 @@ import pytest
 from unittest.mock import Mock
 from urllib.parse import urlparse
 
-from services.file_processing_service import FileProcessingService
+from transcripts.documents import DocumentTextExtractor
 
 
-def test_download_blob_full_url_no_sas(file_processing_service, monkeypatch):
-    blob_url = "https://testaccount.blob.core.windows.net/recordings/2026/abc/file.txt"
-
-    # Mock blob client stream
-    mock_stream = Mock()
-    mock_stream.readall = Mock(return_value=b"hello world")
-    mock_blob_client = Mock()
-    mock_blob_client.download_blob = Mock(return_value=mock_stream)
-
-    # Mock service client factory
-    mock_blob_service_client = Mock()
-    mock_blob_service_client.get_blob_client = Mock(return_value=mock_blob_client)
-
-    monkeypatch.setattr('services.file_processing_service.BlobServiceClient', Mock(return_value=mock_blob_service_client))
-
-    svc = file_processing_service
-    res = svc._download_blob(blob_url, as_text=True)
-
-    assert res == "hello world"
-    mock_blob_service_client.get_blob_client.assert_called_once()
-    args, kwargs = mock_blob_service_client.get_blob_client.call_args
-    assert kwargs.get('container') == 'recordings'
-    assert kwargs.get('blob') == '2026/abc/file.txt'
-
-
-def test_download_blob_relative_path(file_processing_service, monkeypatch):
-    blob_url = 'recordings/2026/abc/file.txt'
-
-    mock_stream = Mock()
-    mock_stream.readall = Mock(return_value=b"relative content")
-    mock_blob_client = Mock()
-    mock_blob_client.download_blob = Mock(return_value=mock_stream)
-
-    mock_blob_service_client = Mock()
-    mock_blob_service_client.get_blob_client = Mock(return_value=mock_blob_client)
-
-    monkeypatch.setattr('services.file_processing_service.BlobServiceClient', Mock(return_value=mock_blob_service_client))
-
-    svc = file_processing_service
-    res = svc._download_blob(blob_url, as_text=True)
-
-    assert res == "relative content"
-    mock_blob_service_client.get_blob_client.assert_called_once_with(container='recordings', blob='2026/abc/file.txt')
-
-
-def test_download_blob_bare_name_uses_default_container(file_processing_service, monkeypatch, app_config):
-    blob_url = 'only_file.txt'
-
-    mock_stream = Mock()
-    mock_stream.readall = Mock(return_value=b"bare content")
-    mock_blob_client = Mock()
-    mock_blob_client.download_blob = Mock(return_value=mock_stream)
-
-    mock_blob_service_client = Mock()
-    mock_blob_service_client.get_blob_client = Mock(return_value=mock_blob_client)
-
-    monkeypatch.setattr('services.file_processing_service.BlobServiceClient', Mock(return_value=mock_blob_service_client))
-
-    svc = file_processing_service
-    res = svc._download_blob(blob_url, as_text=True)
-
-    assert res == "bare content"
-    mock_blob_service_client.get_blob_client.assert_called_once_with(container=app_config.storage_recordings_container, blob='only_file.txt')
+@pytest.mark.parametrize(("location", "name"), [
+    ("https://testaccount.blob.core.windows.net/recordings/2026/abc/file%20one.txt", "2026/abc/file one.txt"),
+    ("recordings/2026/abc/file.txt", "2026/abc/file.txt"),
+    ("only_file.txt", "only_file.txt"),
+])
+def test_document_downloads(file_processing_service, location, name):
+    client = file_processing_service.storage_service.blob_service_client
+    blob = client.get_container_client.return_value.get_blob_client.return_value
+    blob.download_blob.return_value.readall.return_value = b"document"
+    assert file_processing_service._download_blob(location) == "document"
+    client.get_container_client.assert_called_with("recordings")
+    client.get_container_client.return_value.get_blob_client.assert_called_with(name)
 
 
 def test_download_blob_url_with_sas_uses_from_blob_url(file_processing_service, monkeypatch):

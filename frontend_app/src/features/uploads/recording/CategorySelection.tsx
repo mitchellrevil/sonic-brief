@@ -3,6 +3,7 @@ import {
   useInfiniteQuery,
   useMutation,
   useQueries,
+  useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
@@ -12,9 +13,9 @@ import { DetailsStep } from "./ui/DetailsStep";
 import { DraftsDialog } from "./ui/DraftsDialog";
 import { SelectionProgress } from "./ui/SelectionProgress";
 import { SubcategoryStep } from "./ui/SubcategoryStep";
-import type { AuthSessionState } from "@/features/auth/data/types";
 import type { DraftRecording } from "@/lib/draft-storage";
 import type { Folder, PromptTemplate } from "@/shared/data/templates";
+import type { AuthSessionState } from "@/shared/session/data/types";
 import type { FormSection, FormsRecord } from "@/types/forms";
 import type { FavouritePromptOption } from "./ui/CategoryStep";
 import {
@@ -25,18 +26,19 @@ import {
 import { getMissingRequiredFields } from "@/components/shared/FormValidator";
 import { Card, CardContent } from "@/components/ui/card";
 import { RetentionDisclaimer } from "@/components/ui/retention-disclaimer";
-import { updateFavouritePrompt } from "@/features/auth/data/api";
-import { authSessionQueryKey } from "@/features/auth/data/queries";
 import { useInfiniteScroll } from "@/hooks/useInfinitePagination";
 import { useUserPermissions } from "@/hooks/usePermissions";
 import { deleteDraftRecording, getAllDrafts } from "@/lib/draft-storage";
+import { sessionVocabularyError } from "@/lib/transcription-vocabulary";
 import {
-  foldersInfiniteQuery,
+  allFoldersQuery,
   getFolder,
   getTemplate,
   templatesInfiniteQuery,
   templatesKeys,
 } from "@/shared/data/templates";
+import { updateFavouritePrompt } from "@/shared/session/data/api";
+import { authSessionQueryKey } from "@/shared/session/data/queries";
 
 
 interface CategorySelectionProps {
@@ -112,13 +114,9 @@ export function CategorySelection({
   const isTutorialMode = tutorialContext?.isTutorialMode ?? false;
   const currentTutorialStep = tutorialContext?.tutorialState.currentStep;
 
-  const {
-    data: categoriesData,
-    isLoading: isCategoriesLoading,
-    isFetchingNextPage: isFetchingNextCategoriesPage,
-    hasNextPage: hasNextCategoriesPage,
-    fetchNextPage: fetchNextCategoriesPage,
-  } = useInfiniteQuery(foldersInfiniteQuery({ view: "runtime", limit: 50 }));
+  const { data: categoriesData, isLoading: isCategoriesLoading } = useQuery(
+    allFoldersQuery("runtime"),
+  );
 
   const {
     data: subcategoriesData,
@@ -135,12 +133,6 @@ export function CategorySelection({
     enabled: Boolean(selectedCategory?.id),
   });
 
-  const categoriesSentinelRef = useInfiniteScroll(
-    hasNextCategoriesPage,
-    isFetchingNextCategoriesPage,
-    fetchNextCategoriesPage,
-  );
-
   const subcategoriesSentinelRef = useInfiniteScroll(
     hasNextSubcategoriesPage,
     isFetchingNextSubcategoriesPage,
@@ -148,7 +140,7 @@ export function CategorySelection({
   );
 
   const categories = useMemo(
-    () => dedupeById(categoriesData?.pages.flatMap((page) => page.items) ?? []),
+    () => dedupeById(categoriesData ?? []),
     [categoriesData],
   );
 
@@ -250,6 +242,14 @@ export function CategorySelection({
   };
 
   const validateForm = () => {
+    const error = sessionVocabularyError(
+      preSessionSections,
+      preSessionFormData,
+    );
+    if (error) {
+      toast.error(error);
+      return false;
+    }
     if (!hasFormFields) return true;
     const missing = getMissingRequiredFields(
       preSessionSections.flatMap((section) => section.fields),
@@ -399,7 +399,6 @@ export function CategorySelection({
                   selectCategory(TUTORIAL_SAMPLE_CATEGORY);
                   tutorialContext?.nextStep();
                 }}
-                sentinelRef={categoriesSentinelRef}
               />
             )}
 

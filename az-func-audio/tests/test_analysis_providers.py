@@ -6,7 +6,7 @@ This module verifies that:
 2. ResponsesProvider parses nested response.output structure correctly
 3. ChatCompletionsProvider builds messages array with proper formatting
 4. ChatCompletionsProvider does NOT support reasoning/verbosity parameters
-5. AnalysisService correctly handles provider_parameters dict
+5. AnalysisModelClient correctly handles provider_parameters dict
 6. Both providers implement the AnalysisProvider Protocol correctly
 """
 
@@ -16,12 +16,12 @@ from typing import Any
 import sys
 from types import SimpleNamespace
 
-from services.analysis_providers.responses_provider import ResponsesProvider
-from services.analysis_providers.chat_completions_provider import (
+from analysis.providers.responses import ResponsesProvider
+from analysis.providers.chat_completions import (
     ChatCompletionsProvider,
 )
-from services.analysis_service import AnalysisService
-from services.interfaces import ProviderAnalysisRequest
+from analysis.model_client import AnalysisModelClient
+from analysis.providers import ProviderAnalysisRequest
 
 
 def _provider_request(**values):
@@ -78,7 +78,7 @@ def test_responses_provider_builds_managed_identity_v1_client(
         return Mock()
 
     monkeypatch.setattr(
-        "services.analysis_providers.responses_provider.OpenAI",
+        "analysis.providers.azure_openai.OpenAI",
         fake_openai,
     )
 
@@ -106,7 +106,7 @@ def test_responses_provider_builds_api_key_v1_client(monkeypatch, app_config):
         return Mock()
 
     monkeypatch.setattr(
-        "services.analysis_providers.responses_provider.OpenAI",
+        "analysis.providers.azure_openai.OpenAI",
         fake_openai,
     )
 
@@ -401,7 +401,7 @@ def test_chat_completions_provider_builds_managed_identity_v1_client(
         return Mock()
 
     monkeypatch.setattr(
-        "services.analysis_providers.chat_completions_provider.OpenAI",
+        "analysis.providers.azure_openai.OpenAI",
         fake_openai,
     )
 
@@ -593,19 +593,19 @@ def test_chat_completions_provider_ignores_verbosity_parameter(app_config):
     assert "text" not in request
 
 
-# ==================== Integration Tests with AnalysisService ====================
+# ==================== Integration Tests with AnalysisModelClient ====================
 
 
 def test_analysis_service_delegates_to_responses_provider(app_config):
-    """Verify AnalysisService uses ResponsesProvider when provider_name='responses'."""
-    from services.analysis_service import AnalysisService
+    """Verify AnalysisModelClient uses ResponsesProvider when provider_name='responses'."""
+    from analysis.model_client import AnalysisModelClient
     from unittest.mock import Mock
 
     mock_provider = Mock()
     mock_provider.analyze.return_value = "Test analysis result"
     provider_class = Mock(return_value=mock_provider)
 
-    service = AnalysisService(
+    service = AnalysisModelClient(
         config=app_config, provider_registry={"responses": provider_class}
     )
     result = service.analyze_conversation(
@@ -624,15 +624,15 @@ def test_analysis_service_delegates_to_responses_provider(app_config):
 
 
 def test_analysis_service_delegates_to_chat_completions_provider(app_config):
-    """Verify AnalysisService uses ChatCompletionsProvider when provider_name='chat_completions'."""
-    from services.analysis_service import AnalysisService
+    """Verify AnalysisModelClient uses ChatCompletionsProvider when provider_name='chat_completions'."""
+    from analysis.model_client import AnalysisModelClient
     from unittest.mock import Mock
 
     mock_provider = Mock()
     mock_provider.analyze.return_value = "Chat completions analysis"
     provider_class = Mock(return_value=mock_provider)
 
-    service = AnalysisService(
+    service = AnalysisModelClient(
         config=app_config, provider_registry={"chat_completions": provider_class}
     )
     result = service.analyze_conversation(
@@ -656,15 +656,15 @@ def test_analysis_service_delegates_to_chat_completions_provider(app_config):
 
 
 def test_analysis_service_uses_provider_parameters_dict(app_config):
-    """Verify AnalysisService uses provider_parameters when provided."""
-    from services.analysis_service import AnalysisService
+    """Verify AnalysisModelClient uses provider_parameters when provided."""
+    from analysis.model_client import AnalysisModelClient
     from unittest.mock import Mock
 
     mock_provider = Mock()
     mock_provider.analyze.return_value = "Analysis with params"
     provider_class = Mock(return_value=mock_provider)
 
-    service = AnalysisService(
+    service = AnalysisModelClient(
         config=app_config, provider_registry={"responses": provider_class}
     )
     provider_params = {
@@ -692,15 +692,15 @@ def test_analysis_service_uses_provider_parameters_dict(app_config):
 def test_analysis_service_falls_back_to_individual_args_without_provider_parameters(
     app_config,
 ):
-    """Verify AnalysisService falls back to individual args when provider_parameters is None."""
-    from services.analysis_service import AnalysisService
+    """Verify AnalysisModelClient falls back to individual args when provider_parameters is None."""
+    from analysis.model_client import AnalysisModelClient
     from unittest.mock import Mock
 
     mock_provider = Mock()
     mock_provider.analyze.return_value = "Analysis with fallback"
     provider_class = Mock(return_value=mock_provider)
 
-    service = AnalysisService(
+    service = AnalysisModelClient(
         config=app_config, provider_registry={"responses": provider_class}
     )
     result = service.analyze_conversation(
@@ -718,14 +718,14 @@ def test_analysis_service_falls_back_to_individual_args_without_provider_paramet
 
 def test_analysis_service_provider_parameters_takes_precedence(app_config):
     """Verify provider_parameters takes precedence over individual args."""
-    from services.analysis_service import AnalysisService
+    from analysis.model_client import AnalysisModelClient
     from unittest.mock import Mock
 
     mock_provider = Mock()
     mock_provider.analyze.return_value = "Analysis with precedence"
     provider_class = Mock(return_value=mock_provider)
 
-    service = AnalysisService(
+    service = AnalysisModelClient(
         config=app_config, provider_registry={"responses": provider_class}
     )
     provider_params = {"reasoning_effort": "high", "max_output_tokens": 2500}
@@ -745,14 +745,14 @@ def test_analysis_service_provider_parameters_takes_precedence(app_config):
 
 def test_analysis_service_empty_provider_parameters_falls_back(app_config):
     """Verify empty provider_parameters dict falls back to config defaults."""
-    from services.analysis_service import AnalysisService
+    from analysis.model_client import AnalysisModelClient
     from unittest.mock import Mock
 
     mock_provider = Mock()
     mock_provider.analyze.return_value = "Analysis with defaults"
     provider_class = Mock(return_value=mock_provider)
 
-    service = AnalysisService(
+    service = AnalysisModelClient(
         config=app_config, provider_registry={"responses": provider_class}
     )
     result = service.analyze_conversation(
@@ -769,15 +769,15 @@ def test_analysis_service_empty_provider_parameters_falls_back(app_config):
 
 
 def test_analysis_service_uses_config_defaults_when_no_parameters(app_config):
-    """Verify AnalysisService uses config defaults when no parameters provided."""
-    from services.analysis_service import AnalysisService
+    """Verify AnalysisModelClient uses config defaults when no parameters provided."""
+    from analysis.model_client import AnalysisModelClient
     from unittest.mock import Mock
 
     mock_provider = Mock()
     mock_provider.analyze.return_value = "Analysis with all defaults"
     provider_class = Mock(return_value=mock_provider)
 
-    service = AnalysisService(
+    service = AnalysisModelClient(
         config=app_config, provider_registry={"responses": provider_class}
     )
     result = service.analyze_conversation(

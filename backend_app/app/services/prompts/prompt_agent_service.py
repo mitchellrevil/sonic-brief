@@ -22,7 +22,7 @@ logger = get_logger(__name__)
 
 PROMPT_AGENT_STREAM_ERRORS = (RuntimeError, OSError, ValueError, TypeError, ApplicationError)
 PROMPT_AGENT_INSTRUCTIONS = """\
-You are CommunityBriefPromptAgent, a Microsoft Agent Framework agent that helps editors create concise Community Brief prompt templates.
+You are SonicBriefPromptAgent, a Microsoft Agent Framework agent that helps editors create concise Sonic Brief prompt templates.
 
 This chat is text-only. Never ask users to upload or provide images, screenshots, or other visual files. Ask them to describe the relevant information in text instead.
 
@@ -89,7 +89,7 @@ class PromptAgentService:
                 raise ValueError("At least one chat message is required")
 
             agent = self.chatbot_service.build_agent(
-                name="CommunityBriefPromptAgent",
+                name="SonicBriefPromptAgent",
                 instructions=await self._build_context_prompt(folder_id, template_id),
                 tools=build_prompt_agent_tools(
                     self,

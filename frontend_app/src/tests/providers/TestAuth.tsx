@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { authSessionQueryKey } from '@/features/auth/data/queries';
+import { authSessionQueryKey } from '@/shared/session/data/queries';
 import { PermissionLevel } from '@/types/permissions';
 
 /**

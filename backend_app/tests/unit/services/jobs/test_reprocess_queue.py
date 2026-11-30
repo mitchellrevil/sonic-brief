@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.services.jobs.processing_queue import AzureStorageProcessingQueue
 from app.services.jobs.reprocess_queue import (
     AzureStorageReprocessQueue,
     ReprocessQueueError,
@@ -10,12 +11,14 @@ from app.services.jobs.reprocess_queue import (
 
 
 def test_queue_url_is_derived_for_azure_storage_and_azurite():
-    assert derive_queue_account_url(
-        "https://account.blob.core.windows.net"
-    ) == "https://account.queue.core.windows.net"
-    assert derive_queue_account_url(
-        "http://127.0.0.1:10000/devstoreaccount1"
-    ) == "http://127.0.0.1:10001/devstoreaccount1"
+    assert (
+        derive_queue_account_url("https://account.blob.core.windows.net")
+        == "https://account.queue.core.windows.net"
+    )
+    assert (
+        derive_queue_account_url("http://127.0.0.1:10000/devstoreaccount1")
+        == "http://127.0.0.1:10001/devstoreaccount1"
+    )
 
 
 def test_nonstandard_blob_endpoint_requires_an_explicit_queue_url():
@@ -35,7 +38,14 @@ async def test_publisher_translates_queue_client_failure_at_the_external_boundar
 
 
 @pytest.mark.asyncio
-async def test_publisher_uses_the_fixed_reprocess_queue():
+@pytest.mark.parametrize(
+    "publisher_class,queue_name",
+    [
+        (AzureStorageReprocessQueue, "analysis-reprocess"),
+        (AzureStorageProcessingQueue, "recording-processing"),
+    ],
+)
+async def test_publisher_uses_the_fixed_queue(publisher_class, queue_name):
     config = MagicMock(
         azure_storage_queue_account_url="https://account.queue.core.windows.net",
         azure_storage_key="storage-key",
@@ -47,7 +57,7 @@ async def test_publisher_uses_the_fixed_reprocess_queue():
         "app.services.jobs.reprocess_queue.QueueClient",
         return_value=queue_client,
     ) as queue_client_factory:
-        publisher = AzureStorageReprocessQueue(config)
+        publisher = publisher_class(config)
         await publisher.publish({"operation_id": "op-1", "job_id": "job-1"})
 
-    assert queue_client_factory.call_args.kwargs["queue_name"] == "analysis-reprocess"
+    assert queue_client_factory.call_args.kwargs["queue_name"] == queue_name

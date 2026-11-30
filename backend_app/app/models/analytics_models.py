@@ -1,6 +1,5 @@
 from pydantic import BaseModel
 from typing import Dict, Any, List, Optional
-from datetime import datetime
 
 
 class AnalyticsEventRequest(BaseModel):
@@ -121,50 +120,3 @@ class UserMinutesResponse(BaseModel):
     total_minutes: float
     total_records: int
     records: List[UserMinuteRecord]
-
-
-class SessionSummary(BaseModel):
-    total_sessions: int
-    active_sessions: int
-    expired_sessions: int
-    closed_sessions: int
-
-
-class SessionRecord(BaseModel):
-    id: str
-    user_id: str
-    user_email: Optional[str] = None
-    status: str
-    created_at: str
-    last_activity: Optional[str] = None
-    last_heartbeat: Optional[str] = None
-    ended_at: Optional[str] = None
-    end_reason: Optional[str] = None
-    ip_address: Optional[str] = None
-    ip_addresses: Optional[List[str]] = None
-    activity_count: Optional[int] = None
-    total_requests: Optional[int] = None
-    duration_minutes: Optional[float] = None
-
-
-class AdminSessionsResponse(BaseModel):
-    period_days: int
-    start_date: Optional[str]
-    end_date: Optional[str]
-    summary: SessionSummary
-    items: List[SessionRecord]
-    total: int
-    limit: int
-    offset: int
-
-
-class UserSessionsResponse(BaseModel):
-    user_id: str
-    period_days: int
-    start_date: Optional[str]
-    end_date: Optional[str]
-    summary: SessionSummary
-    items: List[SessionRecord]
-    total: int
-    limit: int
-    offset: int

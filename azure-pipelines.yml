@@ -10,7 +10,7 @@ pool:
 
 variables:
   pythonVersion: '3.11'
-  nodeVersion: '22.x'
+  nodeVersion: '24.22.1'
   pipCacheDir: '$(Pipeline.Workspace)/.pip'
   pnpmStoreDir: '$(Pipeline.Workspace)/.pnpm-store'
   frontendWorkingDir: 'frontend_app'

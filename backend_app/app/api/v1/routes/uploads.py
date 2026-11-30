@@ -6,7 +6,7 @@ from fastapi.responses import JSONResponse
 from ....core.auth import get_current_user
 from ....core.rate_limit import upload_limit
 from ....deps import get_upload_workflow_service
-from ....schemas.uploads import RecordingConsentEvidenceRequest, UploadCompleteRequest, UploadTokenRequest
+from ....schemas.uploads import AttachmentUploadCompleteRequest, RecordingConsentEvidenceRequest, UploadCompleteRequest, UploadTokenRequest, UploadRenewalRequest
 from ....services.uploads.upload_workflow_service import UploadWorkflowService
 
 
@@ -31,15 +31,36 @@ async def request_upload_token(
         filename=body.filename,
         file_size=body.file_size,
         current_user=current_user,
+        **({"action_id": body.action_id} if body.action_id else {}),
+    )
+
+
+@router.post("/renew-token")
+async def renew_upload_token(
+    body: UploadRenewalRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    upload_workflow: UploadWorkflowService = Depends(get_upload_workflow_service),
+) -> dict[str, Any]:
+    return await upload_workflow.renew_upload_token(
+        upload_grant=body.upload_grant, action_id=body.action_id, current_user=current_user,
     )
 
 
 @router.post("/complete")
 async def complete_direct_upload(
-    body: UploadCompleteRequest,
+    body: AttachmentUploadCompleteRequest | UploadCompleteRequest,
     current_user: dict[str, Any] = Depends(get_current_user),
     upload_workflow: UploadWorkflowService = Depends(get_upload_workflow_service),
 ):
+    if isinstance(body, AttachmentUploadCompleteRequest):
+        draft = await upload_workflow.complete_direct_upload(
+            blob_url=body.blob_url,
+            filename=body.attachment.filename,
+            current_user=current_user,
+            attachment=body.attachment,
+        )
+        return _created_job_response(draft)
+
     created_job = await upload_workflow.complete_direct_upload(
         blob_url=body.blob_url,
         filename=body.filename,

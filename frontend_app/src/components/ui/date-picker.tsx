@@ -59,7 +59,7 @@ export function DatePicker({
               const formattedDate = date ? format(date, "yyyy-MM-dd") : "";
               field.onChange(formattedDate);
             }}
-            initialFocus
+            autoFocus
           />
         </PopoverContent>
       </Popover>

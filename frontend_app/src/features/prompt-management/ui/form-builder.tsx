@@ -123,7 +123,7 @@ export function FormBuilderEditor({
         {points.map((section, s) => (
           <div key={identity(section)} className="space-y-3">
             <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
-              <div className="text-muted-foreground text-xs font-medium tracking-wide uppercase">
+              <div className="text-muted-foreground text-xs font-medium uppercase tracking-wide">
                 {points.length > 1
                   ? `Group ${s + 1}`
                   : `${section.fields.length} ${noun}${section.fields.length === 1 ? "" : "s"}`}
@@ -196,7 +196,7 @@ export function FormBuilderEditor({
                       <Button
                         type="button"
                         variant="ghost"
-                        className="h-auto min-w-0 flex-1 justify-start px-2 py-2 text-left whitespace-normal"
+                        className="h-auto min-w-0 flex-1 justify-start whitespace-normal px-2 py-2 text-left"
                         aria-label={`${title || `Untitled ${noun}`} · ${typeLabels[field.type] || field.type}${field.required ? " · Required" : ""}`}
                         aria-expanded={open}
                         aria-controls={key + "-settings"}
@@ -238,7 +238,7 @@ export function FormBuilderEditor({
                     {open && (
                       <div
                         id={key + "-settings"}
-                        className="border-primary/30 ml-9 space-y-4 border-l-2 py-3 pr-2 pl-4"
+                        className="border-primary/30 ml-9 space-y-4 border-l-2 py-3 pl-4 pr-2"
                       >
                         <div className="grid gap-3 sm:grid-cols-2">
                           <div>
@@ -275,6 +275,11 @@ export function FormBuilderEditor({
                                 updateField(s, f, {
                                   type: event.target.value as FormField["type"],
                                   value: undefined,
+                                  transcription_hint:
+                                    event.target.value === "text" ||
+                                    event.target.value === "textarea"
+                                      ? field.transcription_hint
+                                      : false,
                                 })
                               }
                             >
@@ -304,6 +309,29 @@ export function FormBuilderEditor({
                               : ""}
                           </label>
                         )}
+                        {isFormBuilder &&
+                          (field.type === "text" ||
+                            field.type === "textarea") && (
+                            <div className="space-y-1">
+                              <label className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={field.transcription_hint === true}
+                                  onChange={(event) =>
+                                    updateField(s, f, {
+                                      transcription_hint: event.target.checked,
+                                    })
+                                  }
+                                />
+                                Use as transcription hints
+                              </label>
+                              <p className="text-muted-foreground text-sm">
+                                Use the answer to help recognise names or
+                                specialist terms. Separate multiple names or
+                                terms with commas or new lines.
+                              </p>
+                            </div>
+                          )}
                         {field.type === "select" && (
                           <fieldset>
                             <legend>Choices</legend>

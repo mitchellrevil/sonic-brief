@@ -6,6 +6,24 @@
  */
 
 import { getQueuedCount } from '@/lib/pwa-queue';
+import { getRememberedUser } from "@/lib/offline-template-store";
+
+interface SyncSession {
+  userId: string;
+  generation: number;
+}
+
+let sessionGeneration = 0;
+
+function getSyncSession(): SyncSession | null {
+  const userId = getRememberedUser()?.user_id;
+  return userId ? { userId, generation: sessionGeneration } : null;
+}
+
+function isCurrentSession(session: SyncSession): boolean {
+  return session.generation === sessionGeneration &&
+    getRememberedUser()?.user_id === session.userId;
+}
 
 interface SyncCoordinatorState {
   isSyncing: boolean;
@@ -14,6 +32,7 @@ interface SyncCoordinatorState {
   pendingTriggers: Set<string>;
   debounceTimeout: ReturnType<typeof setTimeout> | null;
   pendingResolvers: Array<{ resolve: (value: any) => void; reject: (reason?: any) => void }>;
+  activeSession: SyncSession | null;
 }
 
 const state: SyncCoordinatorState = {
@@ -23,7 +42,24 @@ const state: SyncCoordinatorState = {
   pendingTriggers: new Set(),
   debounceTimeout: null,
   pendingResolvers: [],
+  activeSession: null,
 };
+
+function cancelPendingSync(): void {
+  if (state.debounceTimeout) clearTimeout(state.debounceTimeout);
+  state.debounceTimeout = null;
+  state.pendingTriggers.clear();
+  const pending = state.pendingResolvers;
+  state.pendingResolvers = [];
+  pending.forEach(({ resolve }) => resolve(null));
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('sonic:auth-session-cleared', () => {
+    sessionGeneration++;
+    cancelPendingSync();
+  });
+}
 
 const MIN_SYNC_INTERVAL = 3000; // Minimum 3 seconds between syncs
 const DEBOUNCE_DELAY = 1500; // 1.5 second debounce for rapid triggers
@@ -39,6 +75,9 @@ export function isSyncInProgress(): boolean {
  * Check if sync is needed (has pending uploads and not currently syncing)
  */
 export async function shouldSync(): Promise<boolean> {
+  const session = getSyncSession();
+  if (!session) return false;
+
   // Don't sync if already syncing
   if (state.isSyncing) {
     console.debug('[sync-coordinator] Sync already in progress, skipping');
@@ -55,7 +94,14 @@ export async function shouldSync(): Promise<boolean> {
   }
 
   // Check if there are items to sync
-  const count = await getQueuedCount();
+  let count: number;
+  try {
+    count = await getQueuedCount();
+  } catch (error) {
+    if (!isCurrentSession(session)) return false;
+    throw error;
+  }
+  if (!isCurrentSession(session)) return false;
   if (count === 0) {
     console.debug('[sync-coordinator] No items to sync');
     return false;
@@ -74,6 +120,9 @@ export function triggerSyncDebounced(
   syncFunction: () => Promise<any>,
   showToast: boolean = true
 ): Promise<any> {
+  const session = getSyncSession();
+  if (!session) return Promise.resolve(null);
+
   console.debug(`[sync-coordinator] Sync trigger from: ${source}`);
   
   // Track the source of this trigger
@@ -103,7 +152,7 @@ export function triggerSyncDebounced(
       
       try {
         // Check if a sync is needed before acquiring the lock
-        if (!(await shouldSync())) {
+        if (!isCurrentSession(session) || !(await shouldSync()) || !isCurrentSession(session)) {
           // Resolve all waiting promises with null (no-op)
           currentResolvers.forEach(({ resolve: innerResolve }) => innerResolve(null));
           return;
@@ -115,6 +164,10 @@ export function triggerSyncDebounced(
         // Resolve all waiting promises
         currentResolvers.forEach(({ resolve: innerResolve }) => innerResolve(result));
       } catch (error) {
+        if (!isCurrentSession(session)) {
+          currentResolvers.forEach(({ resolve: innerResolve }) => innerResolve(null));
+          return;
+        }
         // Reject all waiting promises
         currentResolvers.forEach(({ reject: innerReject }) => innerReject(error));
       }
@@ -130,17 +183,27 @@ export async function executeSyncWithLock(
   syncFunction: () => Promise<any>,
   showToast: boolean = true
 ): Promise<any> {
+  const session = getSyncSession();
+  if (!session) return null;
+
   // Acquire lock
   if (state.isSyncing) {
     console.debug('[sync-coordinator] Another sync started before we could acquire lock');
     // Wait for the current sync to complete
-    if (state.syncInProgress) {
-      return await state.syncInProgress;
+    if (state.syncInProgress && state.activeSession && isCurrentSession(state.activeSession)) {
+      try {
+        const result = await state.syncInProgress;
+        return isCurrentSession(session) ? result : null;
+      } catch (error) {
+        if (!isCurrentSession(session)) return null;
+        throw error;
+      }
     }
     return null;
   }
 
   state.isSyncing = true;
+  state.activeSession = session;
   state.lastSyncTime = Date.now();
 
   console.log(`[sync-coordinator] Starting sync (source: ${source})`);
@@ -154,14 +217,16 @@ export async function executeSyncWithLock(
     
     console.log(`[sync-coordinator] Sync completed successfully (source: ${source})`, result);
     
-    return result;
+    return isCurrentSession(session) ? result : null;
   } catch (error) {
+    if (!isCurrentSession(session)) return null;
     console.error(`[sync-coordinator] Sync failed (source: ${source}):`, error);
     throw error;
   } finally {
     // Release lock
     state.isSyncing = false;
     state.syncInProgress = null;
+    state.activeSession = null;
   }
 }
 
@@ -176,15 +241,12 @@ export async function triggerSyncImmediate(
   console.debug(`[sync-coordinator] Immediate sync trigger from: ${source}`);
   
   // Cancel any pending debounced sync
-  if (state.debounceTimeout) {
-    clearTimeout(state.debounceTimeout);
-    state.debounceTimeout = null;
-  }
-  
-  state.pendingTriggers.clear();
+  cancelPendingSync();
+  const session = getSyncSession();
+  if (!session) return null;
   
   // Check if a sync should run (rate limiting / queue presence)
-  if (!(await shouldSync())) {
+  if (!(await shouldSync()) || !isCurrentSession(session)) {
     return null;
   }
 
@@ -195,13 +257,12 @@ export async function triggerSyncImmediate(
  * Reset coordinator state (for testing/debugging)
  */
 export function resetCoordinator(): void {
-  if (state.debounceTimeout) {
-    clearTimeout(state.debounceTimeout);
-  }
+  cancelPendingSync();
   
   state.isSyncing = false;
   state.lastSyncTime = 0;
   state.syncInProgress = null;
+  state.activeSession = null;
   state.pendingTriggers.clear();
   state.debounceTimeout = null;
   state.pendingResolvers = [];

@@ -22,51 +22,76 @@ export async function readAgUiTextStream(
   const decoder = new TextDecoder();
   let text = "";
   let buffer = "";
+  const completion = { finished: false };
+  let failure: string | undefined;
   const toolNames = new Map<string, string>();
   const toolArgs = new Map<string, string>();
 
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) {
-      return text;
+  const fail = (message: string) => {
+    if (failure !== undefined) return;
+    failure = message;
+    handlers.onError?.(message);
+  };
+  const consumeLine = (raw: string) => {
+    const line = raw.trim();
+    if (!line.startsWith("data: ")) return;
+    const data = line.slice(6);
+    if (data === "[DONE]") {
+      completion.finished = true;
+      return true;
+    }
+    if (data.startsWith("[ERROR]")) {
+      fail(data);
+      return;
     }
 
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines[lines.length - 1];
+    let event;
+    try {
+      event = JSON.parse(data);
+    } catch {
+      text += data;
+      handlers.onTextDelta?.(text, data);
+      return;
+    }
+    // Handler failures are application errors, not malformed JSON/text deltas.
+    handlers.onEvent?.(event);
+    emitToolInvocation(event, handlers, toolNames, toolArgs);
+    emitToolApproval(event, handlers, toolNames, toolArgs);
+    if (event.type === "TEXT_MESSAGE_CONTENT") {
+      const delta = event.delta || "";
+      text += delta;
+      handlers.onTextDelta?.(text, delta);
+    } else if (event.type === "RUN_ERROR") {
+      fail(event.message || "Chat stream failed");
+    } else if (event.type === "RUN_FINISHED") {
+      completion.finished = true;
+    }
+  };
 
-    for (let i = 0; i < lines.length - 1; i++) {
-      const line = lines[i].trim();
-      if (!line || !line.startsWith("data: ")) {
-        continue;
-      }
-
-      const data = line.slice(6);
-      if (data === "[DONE]") {
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer) consumeLine(buffer);
+        if (failure !== undefined) throw new Error(failure);
+        if (!completion.finished)
+          throw new Error("Chat stream ended before completion");
         return text;
       }
-      if (data.startsWith("[ERROR]")) {
-        handlers.onError?.(data);
-        continue;
-      }
 
-      try {
-        const event = JSON.parse(data);
-        handlers.onEvent?.(event);
-        emitToolInvocation(event, handlers, toolNames, toolArgs);
-        emitToolApproval(event, handlers, toolNames, toolArgs);
-        if (event.type === "TEXT_MESSAGE_CONTENT") {
-          const delta = event.delta || "";
-          text += delta;
-          handlers.onTextDelta?.(text, delta);
-        } else if (event.type === "RUN_ERROR") {
-          handlers.onError?.(event.message || "Chat stream failed");
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (consumeLine(line)) {
+          if (failure !== undefined) throw new Error(failure);
+          return text;
         }
-      } catch {
-        text += data;
-        handlers.onTextDelta?.(text, data);
       }
     }
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -118,7 +143,8 @@ function emitToolInvocation(
   }
 
   if (event.type === "TOOL_CALL_START" || event.type === "TOOL_CALL_CHUNK") {
-    const name = event.toolCallName || event.tool_call_name || toolNames.get(id) || "tool";
+    const name =
+      event.toolCallName || event.tool_call_name || toolNames.get(id) || "tool";
     toolNames.set(id, name);
     if (INTERNAL_TOOL_NAMES.has(name)) {
       return;
@@ -173,4 +199,3 @@ function emitToolInvocation(
     });
   }
 }
-

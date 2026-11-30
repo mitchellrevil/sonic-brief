@@ -25,7 +25,7 @@ vi.mock("@/shared/data/templates", () => ({
   deleteFolder: mocks.deleteFolder,
   patchTemplate: mocks.patchTemplate,
   patchFolder: mocks.patchFolder,
-  templatesKeys: { root: ["community-brief", "templates"] },
+  templatesKeys: { root: ["sonic-brief", "templates"] },
   useTemplates: () => ({
     folders: [
       {
@@ -126,7 +126,7 @@ describe("PromptManagementProvider catalog mutations", () => {
       expect.objectContaining({ name: "New Meeting", folder_id: "folder-1" }),
     );
     expect(invalidate).toHaveBeenCalledWith({
-      queryKey: ["community-brief", "templates"],
+      queryKey: ["sonic-brief", "templates"],
     });
   });
 

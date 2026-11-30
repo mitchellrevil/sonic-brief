@@ -17,7 +17,7 @@ import type { AnnouncementCreate, AnnouncementUpdate } from './types';
 
 export { announcementKeys } from './keys';
 
-const ANNOUNCEMENTS_POLLING_INTERVAL = 60 * 1000;
+const ANNOUNCEMENTS_POLLING_INTERVAL = 5 * 60 * 1000;
 
 export function getAnnouncementsQuery() {
   return queryOptions({

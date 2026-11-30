@@ -42,10 +42,9 @@ export function streamTemplateAgentResponse({
   };
   if (approval) {
     body.resume = {
-      id: approval.callId,
+      id: approval.id,
       value: {
         accepted: approval.approved,
-        function_call_id: approval.callId,
       },
     };
   }

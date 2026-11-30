@@ -285,7 +285,7 @@ class InMemoryCosmosFake:
         )
         self._containers["prompts"] = InMemoryContainerFake("prompts")
         self._containers["analytics"] = InMemoryContainerFake("analytics")
-        self._containers["user_sessions"] = InMemoryContainerFake("user_sessions")
+        self._containers["activity"] = InMemoryContainerFake("activity")
         self._containers["audit_logs"] = InMemoryContainerFake("audit_logs")
     
     async def initialize(self):
@@ -314,10 +314,6 @@ class InMemoryCosmosFake:
     @property
     def users_container(self) -> InMemoryContainerFake:
         return self.get_container("auth")
-    
-    @property
-    def sessions_container(self) -> InMemoryContainerFake:
-        return self.get_container("user_sessions")
     
     @property
     def audit_container(self) -> InMemoryContainerFake:

@@ -11,6 +11,7 @@ from .core.auth import (
 )
 
 from typing import Any
+from .repositories.activity import ActivityRepository
 from fastapi import Depends, Request
 from fastapi.params import Depends as DependsParam
 
@@ -31,7 +32,7 @@ def get_app_config(request: Request) -> AppConfig:
 
 def get_error_handler(
     *,
-    logger_name: str = "community_brief.api",
+    logger_name: str = "sonic_brief.api",
 ) -> ErrorHandler:
     """Return the default structured error handler used across routers."""
     return DefaultErrorHandler(lambda: get_logger(logger_name), base_context=None)
@@ -101,7 +102,6 @@ def get_analytics_service(
         AnalyticsEventRepository,
         AnalyticsPromptRepository,
         AnalyticsReadRepository,
-        AnalyticsSessionRepository,
         AnalyticsUserCountRepository,
     )
     from .services.analytics.analytics_service import AnalyticsService
@@ -111,7 +111,7 @@ def get_analytics_service(
         user_repository=user_repository,
         analytics_read_repository=AnalyticsReadRepository(cosmos_service),
         analytics_event_repository=AnalyticsEventRepository(cosmos_service),
-        analytics_session_repository=AnalyticsSessionRepository(cosmos_service),
+        activity_repository=ActivityRepository(cosmos_service),
         analytics_audit_repository=AnalyticsAuditRepository(cosmos_service),
         analytics_prompt_repository=AnalyticsPromptRepository(cosmos_service),
         analytics_user_count_repository=AnalyticsUserCountRepository(cosmos_service),
@@ -189,18 +189,22 @@ def get_job_service(
         if isinstance(state_job_service, JobService):
             return state_job_service
 
-    return JobService(storage_service, JobRepository(cosmos_service), prompt_store)
+    publisher = getattr(request.app.state, "processing_queue", None) if request else None
+    return JobService(storage_service, JobRepository(cosmos_service), prompt_store, command_publisher=publisher)
 
 
 def get_job_management_service(
     cosmos_service: CosmosService = Depends(get_cosmos_service),
     job_service=Depends(get_job_service),
+    storage_service=Depends(get_storage_service),
 ):
     """Provide JobManagementService with dependency injection"""
     from .repositories.jobs import JobRepository
     from .services.jobs.job_management_service import JobManagementService
 
-    return JobManagementService(job_service, JobRepository(cosmos_service))
+    return JobManagementService(
+        job_service, JobRepository(cosmos_service), storage_service
+    )
 
 
 def get_job_chat_history_service(
@@ -214,6 +218,7 @@ def get_job_chat_history_service(
 
 
 def get_admin_job_reprocess_service(
+    request: Request,
     cosmos_service: CosmosService = Depends(get_cosmos_service),
     storage_service=Depends(get_storage_service),
 ):
@@ -221,7 +226,12 @@ def get_admin_job_reprocess_service(
     from .repositories.jobs import JobRepository
     from .services.jobs.admin_job_reprocess_service import AdminJobReprocessService
 
-    return AdminJobReprocessService(storage_service, JobRepository(cosmos_service))
+    command_publisher = getattr(request.app.state, "processing_queue", None)
+    return AdminJobReprocessService(
+        storage_service,
+        JobRepository(cosmos_service),
+        command_publisher=command_publisher,
+    )
 
 
 def get_reprocess_operation_repository(
@@ -272,14 +282,6 @@ def get_job_sharing_service(
         user_repository,
         announcement_service=announcement_service,
     )
-
-
-# === New Modular Session Services ===
-
-
-def get_session_tracking_service(request: Request) -> Any:
-    """Provide SessionTrackingService from app state."""
-    return request.app.state.session_tracking_service
 
 
 def get_export_service(
@@ -517,12 +519,15 @@ def get_job_analysis_chat_service(
     chatbot_service=Depends(get_chatbot_service),
     chat_history_service=Depends(get_job_chat_history_service),
     storage_service=Depends(get_storage_service),
+    cosmos_service: CosmosService = Depends(get_cosmos_service),
 ):
     """Provide JobAnalysisChatService for analysis chat workflow."""
     from .services.jobs.job_analysis_chat_service import JobAnalysisChatService
+    from .repositories.chat_approvals import ChatApprovalRepository
 
     return JobAnalysisChatService(
-        chatbot_service, chat_history_service, storage_service
+        chatbot_service, chat_history_service, storage_service,
+        approval_repository=ChatApprovalRepository(cosmos_service),
     )
 
 
@@ -531,6 +536,7 @@ def get_job_analysis_workflow_service(
     chat_history_service=Depends(get_job_chat_history_service),
     job_service=Depends(get_job_service),
     reprocess_service=Depends(get_job_reprocess_service),
+    prompt_catalog=Depends(get_prompt_catalog),
 ) -> Any:
     """Provide route workflow ownership for job analysis endpoints."""
     from .services.jobs.job_analysis_workflow_service import JobAnalysisWorkflowService
@@ -540,6 +546,7 @@ def get_job_analysis_workflow_service(
         chat_history_service=chat_history_service,
         job_service=job_service,
         reprocess_service=reprocess_service,
+        prompt_catalog=prompt_catalog,
     )
 
 
@@ -594,7 +601,6 @@ __all__ = [
     "get_prompt_agent_service",
     "get_reprocess_operation_repository",
     "get_reprocess_queue",
-    "get_session_tracking_service",
     "get_storage_service",
     "get_system_health_service",
     "get_talking_points_service",

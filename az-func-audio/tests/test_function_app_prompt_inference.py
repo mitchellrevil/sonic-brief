@@ -68,13 +68,13 @@ class TestPromptInferenceFallback:
         sample_prompt_with_full_inference,
     ):
         """When prompt has all inference settings, they should be passed to analyze_conversation"""
-        from services.analysis_service import AnalysisService
+        from analysis.model_client import AnalysisModelClient
 
         mock_provider = Mock()
         mock_provider.analyze.return_value = "Analysis result"
         provider_class = Mock(return_value=mock_provider)
 
-        service = AnalysisService(
+        service = AnalysisModelClient(
             config=app_config,
             credential=mock_credential,
             provider_registry={"responses": provider_class},
@@ -108,7 +108,7 @@ class TestPromptInferenceFallback:
         self, monkeypatch, app_config, mock_credential, sample_prompt_without_inference
     ):
         """When prompt lacks inference settings, analyze_conversation should use config defaults"""
-        from services.analysis_service import AnalysisService
+        from analysis.model_client import AnalysisModelClient
 
         # Setup config defaults
         app_config.enable_reasoning = True
@@ -119,7 +119,7 @@ class TestPromptInferenceFallback:
         mock_provider.analyze.return_value = "Analysis result"
         provider_class = Mock(return_value=mock_provider)
 
-        service = AnalysisService(
+        service = AnalysisModelClient(
             config=app_config,
             credential=mock_credential,
             provider_registry={"responses": provider_class},
@@ -157,7 +157,7 @@ class TestPromptInferenceFallback:
         sample_prompt_with_partial_inference,
     ):
         """When prompt has some settings, only those should override config defaults"""
-        from services.analysis_service import AnalysisService
+        from analysis.model_client import AnalysisModelClient
 
         # Setup config defaults
         app_config.enable_reasoning = True
@@ -168,7 +168,7 @@ class TestPromptInferenceFallback:
         mock_provider.analyze.return_value = "Analysis result"
         provider_class = Mock(return_value=mock_provider)
 
-        service = AnalysisService(
+        service = AnalysisModelClient(
             config=app_config,
             credential=mock_credential,
             provider_registry={"responses": provider_class},
@@ -205,7 +205,7 @@ class TestPromptInferenceFallback:
         sample_prompt_with_none_reasoning,
     ):
         """When reasoning is explicitly None, it should disable reasoning (override config)"""
-        from services.analysis_service import AnalysisService
+        from analysis.model_client import AnalysisModelClient
 
         # Config says enable reasoning, but prompt explicitly disables it
         app_config.enable_reasoning = True
@@ -215,7 +215,7 @@ class TestPromptInferenceFallback:
         mock_provider.analyze.return_value = "Analysis result"
         provider_class = Mock(return_value=mock_provider)
 
-        service = AnalysisService(
+        service = AnalysisModelClient(
             config=app_config,
             credential=mock_credential,
             provider_registry={"responses": provider_class},
@@ -256,8 +256,8 @@ class TestProviderSelectionIntegration:
         self, monkeypatch, app_config, mock_credential
     ):
         """Test that blob trigger extracts analysis_provider from prompt metadata and passes to service"""
-        from services.analysis_service import AnalysisService
-        from services.cosmos_service import CosmosService
+        from analysis.model_client import AnalysisModelClient
+        from storage.job_store import JobStore
 
         # Mock Cosmos to return prompt with analysis_provider
         mock_cosmos_container = Mock()
@@ -272,7 +272,7 @@ class TestProviderSelectionIntegration:
         }
         mock_cosmos_container.query_items.return_value = [prompt_metadata]
 
-        cosmos_service = CosmosService(
+        cosmos_service = JobStore(
             config=app_config,
             credential=mock_credential,
             cosmos_client=mock_cosmos_client,
@@ -293,7 +293,7 @@ class TestProviderSelectionIntegration:
             "chat_completions": Mock(return_value=mock_chat_provider),
         }
 
-        service = AnalysisService(
+        service = AnalysisModelClient(
             config=app_config,
             credential=mock_credential,
             provider_registry=custom_registry,
@@ -312,8 +312,8 @@ class TestProviderSelectionIntegration:
         self, monkeypatch, app_config, mock_credential
     ):
         """Test that reprocess endpoint extracts and uses provider from prompt metadata"""
-        from services.analysis_service import AnalysisService
-        from services.cosmos_service import CosmosService
+        from analysis.model_client import AnalysisModelClient
+        from storage.job_store import JobStore
 
         # Mock Cosmos to return prompt with analysis_provider
         mock_cosmos_container = Mock()
@@ -328,7 +328,7 @@ class TestProviderSelectionIntegration:
         }
         mock_cosmos_container.query_items.return_value = [prompt_metadata]
 
-        cosmos_service = CosmosService(
+        cosmos_service = JobStore(
             config=app_config,
             credential=mock_credential,
             cosmos_client=mock_cosmos_client,
@@ -349,7 +349,7 @@ class TestProviderSelectionIntegration:
             "responses": Mock(return_value=mock_responses_provider),
         }
 
-        service = AnalysisService(
+        service = AnalysisModelClient(
             config=app_config,
             credential=mock_credential,
             provider_registry=custom_registry,
@@ -368,8 +368,8 @@ class TestProviderSelectionIntegration:
         self, monkeypatch, app_config, mock_credential
     ):
         """Test that function_app handles prompts without analysis_provider field"""
-        from services.analysis_service import AnalysisService
-        from services.cosmos_service import CosmosService
+        from analysis.model_client import AnalysisModelClient
+        from storage.job_store import JobStore
 
         # Mock Cosmos to return prompt WITHOUT analysis_provider (backward compatibility)
         mock_cosmos_container = Mock()
@@ -384,7 +384,7 @@ class TestProviderSelectionIntegration:
         }
         mock_cosmos_container.query_items.return_value = [prompt_metadata]
 
-        cosmos_service = CosmosService(
+        cosmos_service = JobStore(
             config=app_config,
             credential=mock_credential,
             cosmos_client=mock_cosmos_client,
@@ -407,7 +407,7 @@ class TestProviderSelectionIntegration:
             "responses": Mock(return_value=mock_responses_provider),
         }
 
-        service = AnalysisService(
+        service = AnalysisModelClient(
             config=app_config,
             credential=mock_credential,
             provider_registry=custom_registry,

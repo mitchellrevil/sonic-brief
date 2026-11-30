@@ -14,18 +14,14 @@ import {
   getTeamsMeetingById,
   isMeetingAccessDenied,
 } from "../data/api";
-import type { TeamsImportJob } from "@/features/recordings/data/api";
 import type { TeamsMeeting, TeamsTranscriptBundle } from "../data/types";
 import {
   isMicrosoftAuthConfigured,
   teamsGraphScopes,
   teamsRecordingGraphScopes,
-} from "@/features/auth/config/msal";
-import { useAuthSession } from "@/features/auth/hooks/useAuthSession";
-import { useMicrosoftGraphToken } from "@/features/auth/hooks/useMicrosoftAccessToken";
-import { getTeamsImportJobs } from "@/features/recordings/data/api";
-import { recordingsKeys } from "@/features/recordings/data/keys";
-import { getTeamsEventId } from "@/features/recordings/data/recording-source";
+} from "@/shared/session/config/msal";
+import { useAuthSession } from "@/shared/session/hooks/useAuthSession";
+import { useMicrosoftGraphToken } from "@/shared/session/hooks/useMicrosoftAccessToken";
 
 
 // Keep four meetings in flight, releasing a slot as soon as each finishes.
@@ -52,7 +48,10 @@ export interface SelectedTeamsTranscript {
   bundle: TeamsTranscriptBundle;
 }
 
-export function useTeamsRecordings(enabled: boolean, meetingId?: string) {
+export function useTeamsRecordings(enabled: boolean, meetingId?: string, options?: {
+  excludedMeetingIds?: ReadonlySet<string>;
+  mediaEnabled?: boolean;
+}) {
   const queryClient = useQueryClient();
   const runMeetingRequest = useMemo(meetingRequestQueue, []);
   const [visibleCount, setVisibleCount] = useState(8);
@@ -74,28 +73,8 @@ export function useTeamsRecordings(enabled: boolean, meetingId?: string) {
   const ready = enabled && isEntraUser && Boolean(token.accessToken);
   const recordingAvailable = Boolean(recordingToken.accessToken);
 
-  const importsKey = [...recordingsKeys.base(), "teams-imports", user?.user_id];
-  const importsQuery = useQuery({
-    queryKey: importsKey,
-    queryFn: getTeamsImportJobs,
-    enabled: enabled && isEntraUser,
-    staleTime: 30 * 1000,
-    refetchInterval: (query) =>
-      query.state.data?.some((job) =>
-        [
-          "uploaded",
-          "pending",
-          "processing",
-          "transcribing",
-          "transcribed",
-          "analysing",
-        ].includes(job.status),
-      )
-        ? 5000
-        : false,
-    retry: false,
-    meta: { suppressGlobalErrorToast: true },
-  });
+  const excludedIds = options?.excludedMeetingIds ?? new Set<string>();
+  const mediaEnabled = options?.mediaEnabled ?? true;
 
   const candidatesQuery = useQuery({
     queryKey: ["teams", "calendar-candidates", user?.user_id, 90],
@@ -116,7 +95,6 @@ export function useTeamsRecordings(enabled: boolean, meetingId?: string) {
     meta: { suppressGlobalErrorToast: true },
   });
   const candidates = candidatesQuery.data ?? [];
-  const importedIds = new Set(importsQuery.data?.map(getTeamsEventId));
   const visibleCandidates = candidates.slice(0, visibleCount);
   const meetingQueries = useQueries({
     queries: visibleCandidates.map((meeting) => ({
@@ -141,8 +119,8 @@ export function useTeamsRecordings(enabled: boolean, meetingId?: string) {
       enabled:
         ready &&
         !meetingId &&
-        !importsQuery.isPending &&
-        !importedIds.has(meeting.id),
+        mediaEnabled &&
+        !excludedIds.has(meeting.id),
       initialData: () => {
         if (!recordingAvailable) return undefined;
         const transcriptMeeting = queryClient.getQueryData<TeamsMeeting | null>(
@@ -182,8 +160,8 @@ export function useTeamsRecordings(enabled: boolean, meetingId?: string) {
     enabled:
       ready &&
       Boolean(meetingId) &&
-      !importsQuery.isPending &&
-      !importedIds.has(meetingId),
+      mediaEnabled &&
+      !excludedIds.has(meetingId!),
     initialData: () =>
       queryClient
         .getQueriesData<TeamsMeeting | null>({
@@ -234,14 +212,11 @@ export function useTeamsRecordings(enabled: boolean, meetingId?: string) {
       error = "Sign in with your Microsoft work account to see Teams meetings.";
     } else if (!token.isLoading && (token.error || !token.accessToken)) {
       error =
-        "Ask your administrator to enable Teams transcript access for Community Brief.";
+        "Ask your administrator to enable Teams transcript access for Sonic Brief.";
     } else if (candidatesQuery.error && !meetingId) {
       error = getTeamsGraphErrorMessage(candidatesQuery.error);
     } else if (activeError) {
       error = getTeamsGraphErrorMessage(activeError);
-    } else if (importsQuery.error) {
-      error =
-        "Unable to check previously processed Teams meetings. Refresh before processing a meeting again.";
     } else if (transcriptMutation.error) {
       error = getTeamsGraphErrorMessage(transcriptMutation.error);
     }
@@ -252,37 +227,18 @@ export function useTeamsRecordings(enabled: boolean, meetingId?: string) {
       ? [detailQuery.data]
       : []
     : visibleCandidates.flatMap((meeting, index) => {
-        if (importedIds.has(meeting.id)) return [meeting];
+        if (excludedIds.has(meeting.id)) return [meeting];
         const result = meetingQueries[index].data;
         return result ? [result] : [];
       });
   const waitingForMeetings = meetingId
     ? detailQuery.isPending
-    : importsQuery.isPending ||
-      candidatesQuery.isPending ||
+    : !mediaEnabled || candidatesQuery.isPending ||
       meetingQueries.some((query) => query.isFetching);
   return {
     candidates,
     calendarComplete: candidatesQuery.isSuccess && !candidatesQuery.isFetching,
-    importedJobs: enabled && isEntraUser ? (importsQuery.data ?? []) : [],
-    canProcess: !importsQuery.isPending && !importsQuery.isError,
-    markImported: (meeting: TeamsMeeting, jobId: string, filename: string) => {
-      queryClient.setQueryData<Array<TeamsImportJob>>(
-        importsKey,
-        (jobs = []) => [
-          {
-            id: jobId,
-            teams_event_id: meeting.id,
-            source: { kind: "teams", event_id: meeting.id },
-            displayname: meeting.subject,
-            file_name: filename,
-            status: "uploaded",
-            created_at: new Date().toISOString(),
-          },
-          ...jobs.filter((job) => job.id !== jobId),
-        ],
-      );
-    },
+    canRefresh: ready,
     meetings: enabled && isEntraUser ? meetings : [],
     isLoading:
       enabled &&
@@ -294,7 +250,6 @@ export function useTeamsRecordings(enabled: boolean, meetingId?: string) {
       enabled &&
       (candidatesQuery.isFetching ||
         detailQuery.isFetching ||
-        importsQuery.isFetching ||
         meetingQueries.some((query) => query.isFetching)),
     hasMoreMeetings: !meetingId && visibleCount < candidates.length,
     isLoadingMoreMeetings: meetingQueries.some((query) => query.isFetching),
@@ -316,15 +271,9 @@ export function useTeamsRecordings(enabled: boolean, meetingId?: string) {
           queryKey: ["teams", "meeting-media", user.user_id],
         });
       }
-      void importsQuery.refetch();
     },
     process: (meeting: TeamsMeeting) => {
-      if (
-        importsQuery.isPending ||
-        importsQuery.isError ||
-        importedIds.has(meeting.id)
-      )
-        return;
+      if (!mediaEnabled || excludedIds.has(meeting.id)) return;
       transcriptMutation.mutate(meeting);
     },
     isProcessing: transcriptMutation.isPending,

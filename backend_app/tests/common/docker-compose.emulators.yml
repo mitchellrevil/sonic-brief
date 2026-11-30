@@ -19,7 +19,7 @@ services:
   # ============================================================================
   azurite:
     image: mcr.microsoft.com/azure-storage/azurite:3.31.0
-    container_name: community-brief-azurite
+    container_name: sonic-brief-azurite
     hostname: azurite
     restart: unless-stopped
     ports:
@@ -49,7 +49,7 @@ services:
   # a dedicated test Cosmos DB account in Azure.
   cosmos:
     image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:latest
-    container_name: community-brief-cosmos
+    container_name: sonic-brief-cosmos
     hostname: cosmos
     restart: unless-stopped
     ports:
@@ -86,7 +86,7 @@ services:
   # ============================================================================
   redis:
     image: redis:7.2-alpine
-    container_name: community-brief-redis
+    container_name: sonic-brief-redis
     hostname: redis
     restart: unless-stopped
     ports:
@@ -116,4 +116,4 @@ volumes:
 # ============================================================================
 networks:
   default:
-    name: community-brief-test-network
+    name: sonic-brief-test-network

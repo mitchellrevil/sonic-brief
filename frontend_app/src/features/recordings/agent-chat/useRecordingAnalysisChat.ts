@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type { AgentChatMessage, ToolApprovalRequest, ToolInvocation } from '@/shared/agent-chat/types';
+import { captureException, exposeFeature, featureEvent, newActionId } from "@/lib/telemetry";
 import { readAgUiTextStream } from '@/shared/agent-chat/ag-ui-stream';
 import { applyToolApprovalDecision, formatToolName, mergeToolInvocation } from '@/shared/agent-chat/tool-invocations';
 import { clearChatHistory, getChatHistory, saveChatMessage, streamChatResponse } from '@/features/recordings/data/recording-analysis-chat';
@@ -9,6 +10,11 @@ import { clearChatHistory, getChatHistory, saveChatMessage, streamChatResponse }
  * Chat message type representing a single message in the conversation
  */
 export type ChatMessage = AgentChatMessage;
+
+function isChatCancelled(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) return true;
+  return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
+}
 
 /**
  * Options for the useRecordingAnalysisChat hook
@@ -33,6 +39,7 @@ export interface UseRecordingAnalysisChatReturn {
   handleApproveTool: (approval: ToolApprovalRequest) => Promise<void>;
   handleRejectTool: (approval: ToolApprovalRequest) => Promise<void>;
   handleClearHistory: () => Promise<void>;
+  handleCancel: () => void;
 }
 
 /**
@@ -49,6 +56,9 @@ export function useRecordingAnalysisChat({
   const [error, setError] = useState<string | null>(null);
   const [activeToolInvocations, setActiveToolInvocations] = useState<Array<ToolInvocation>>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const abortController = useRef<AbortController | undefined>(undefined);
+  const offeredApprovals = useRef(new Set<string>());
+  useEffect(() => () => abortController.current?.abort(), [jobId]);
 
   // Auto-scroll to bottom when new messages arrive
   useEffect(() => {
@@ -107,8 +117,12 @@ export function useRecordingAnalysisChat({
   // Handle form submission with streaming response
   const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim()) return;
+    if (!input.trim() || isLoading) return;
 
+    const actionId = newActionId();
+    const controller = new AbortController();
+    abortController.current = controller;
+    featureEvent("analysis_chat", "attempted", { job_id: jobId }, actionId);
     const userMessage = input.trim();
     setInput('');
     setError(null);
@@ -125,7 +139,7 @@ export function useRecordingAnalysisChat({
 
     try {
       // Send the prior panel messages plus the new user message as AG-UI input.
-      const response = await streamChatResponse(jobId, userMessage, messages, 2000);
+      const response = await streamChatResponse(jobId, userMessage, messages, 2000, undefined, actionId, controller.signal);
 
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
@@ -178,10 +192,18 @@ export function useRecordingAnalysisChat({
           }
         },
         onToolInvocation: (invocation) => {
+          if (invocation.status === "approval_required" && invocation.name === "apply_analysis_patch" && !offeredApprovals.current.has(invocation.id)) {
+            if (offeredApprovals.current.size >= 128) offeredApprovals.current.clear();
+            offeredApprovals.current.add(invocation.id);
+            exposeFeature("chat_patch", { job_id: jobId });
+            featureEvent("chat_patch", "exposed", { job_id: jobId, milestone: "offered" }, actionId);
+          }
           toolInvocations = mergeToolInvocation(toolInvocations, invocation);
           setActiveToolInvocations(toolInvocations);
         },
-        onError: setError,
+        onError: message => {
+          setError(message);
+        },
       });
 
       if (assistantMessage.length > 0 || toolInvocations.length > 0) {
@@ -205,6 +227,11 @@ export function useRecordingAnalysisChat({
         setError('No response from server');
       }
     } catch (err) {
+      if (isChatCancelled(err, controller.signal)) {
+        featureEvent("analysis_chat", "cancelled", { job_id: jobId }, actionId);
+        return;
+      }
+      captureException(err, { job_id: jobId, action_id: actionId });
       const errorMessage = err instanceof Error ? err.message : 'Failed to send message';
       setError(errorMessage);
       toast.error('Chat Error', { description: errorMessage });
@@ -213,7 +240,7 @@ export function useRecordingAnalysisChat({
       setActiveToolInvocations([]);
       setIsLoading(false);
     }
-  }, [input, messages, jobId, saveMessageToHistory, onAnalysisUpdated]);
+  }, [input, messages, jobId, saveMessageToHistory, onAnalysisUpdated, isLoading]);
 
   const handleToolApproval = useCallback(async (approval: ToolApprovalRequest, approved: boolean) => {
     if (isLoading) {
@@ -224,6 +251,10 @@ export function useRecordingAnalysisChat({
     setActiveToolInvocations([]);
     setIsLoading(true);
 
+    const actionId = newActionId();
+    const controller = new AbortController();
+    abortController.current = controller;
+    if (approval.name === "apply_analysis_patch") featureEvent("chat_patch", "attempted", { job_id: jobId, milestone: approved ? "approved" : "rejected" }, actionId);
     const decidedMessages = applyToolApprovalDecision(messages, approval, approved);
     const userMessage: ChatMessage = {
       role: 'user',
@@ -235,7 +266,7 @@ export function useRecordingAnalysisChat({
       const response = await streamChatResponse(jobId, '', decidedMessages, 2000, {
         ...approval,
         approved,
-      });
+      }, actionId, controller.signal);
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
@@ -257,10 +288,18 @@ export function useRecordingAnalysisChat({
           }
         },
         onToolInvocation: (invocation) => {
+          if (invocation.status === "approval_required" && invocation.name === "apply_analysis_patch" && !offeredApprovals.current.has(invocation.id)) {
+            if (offeredApprovals.current.size >= 128) offeredApprovals.current.clear();
+            offeredApprovals.current.add(invocation.id);
+            exposeFeature("chat_patch", { job_id: jobId });
+            featureEvent("chat_patch", "exposed", { job_id: jobId, milestone: "offered" }, actionId);
+          }
           toolInvocations = mergeToolInvocation(toolInvocations, invocation);
           setActiveToolInvocations(toolInvocations);
         },
-        onError: setError,
+        onError: message => {
+          setError(message);
+        },
       });
 
       setMessages((prev) => [
@@ -276,6 +315,8 @@ export function useRecordingAnalysisChat({
         await saveMessageToHistory('assistant', assistantMessage);
       }
     } catch (err) {
+      if (isChatCancelled(err, controller.signal)) return;
+      captureException(err, { job_id: jobId, action_id: actionId });
       const errorMessage = err instanceof Error ? err.message : 'Failed to update tool approval';
       setError(errorMessage);
       toast.error('Chat Error', { description: errorMessage });
@@ -298,5 +339,6 @@ export function useRecordingAnalysisChat({
     handleApproveTool: (approval) => handleToolApproval(approval, true),
     handleRejectTool: (approval) => handleToolApproval(approval, false),
     handleClearHistory,
+    handleCancel: () => abortController.current?.abort(),
   };
 }

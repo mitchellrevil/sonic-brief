@@ -7,16 +7,21 @@ import { VitePWA } from "vite-plugin-pwa";
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  define: {
+    // Embed the build identity in JavaScript independently of auth-config.js,
+    // which can change while a previously cached app is still running.
+    'import.meta.env.VITE_SONIC_RELEASE': JSON.stringify(process.env.VITE_SONIC_RELEASE || process.env.BUILD_SOURCEVERSION || 'local'),
+  },
   plugins: [
     TanStackRouterVite({ autoCodeSplitting: true }),
     viteReact(),
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'favicon.ico', 'sonic-mark.svg', 'logo.png', 'logo192.png', 'logo512.png'],
+      includeAssets: ['favicon.svg', 'favicon.ico', 'sonic-mark.svg', 'sidebar-brand.svg', 'logo192.png', 'logo512.png'],
       manifest: {
-        name: 'Community Brief',
-        short_name: 'Community Brief',
+        name: 'Sonic Brief',
+        short_name: 'Sonic Brief',
         description: 'Record meetings online or offline, then upload for transcription and analysis.',
         theme_color: '#1f2937',
         background_color: '#ffffff',
@@ -149,13 +154,7 @@ export default defineConfig({
     // Target modern browsers for smaller bundle size
     target: 'es2020',
     // Enable minification
-    minify: 'terser',
-    terserOptions: {
-      compress: {
-        drop_console: true, // Remove console.logs in production
-        drop_debugger: true,
-      },
-    },
+    minify: 'oxc',
     // Optimize chunk sizes
     rollupOptions: {
       input: {
@@ -163,6 +162,12 @@ export default defineConfig({
         authRedirect: resolve(__dirname, 'auth-redirect.html'),
       },
       output: {
+        minify: {
+          compress: {
+            dropConsole: true,
+            dropDebugger: true,
+          },
+        },
         advancedChunks: {
           groups: [
             // Vendor chunks for better caching
@@ -198,7 +203,7 @@ export default defineConfig({
       },
     },
     // Source maps for production debugging
-    sourcemap: true,
+    sourcemap: "hidden",
     // Increase chunk size warning limit for better optimization
     chunkSizeWarningLimit: 1000,
   },

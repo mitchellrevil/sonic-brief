@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { Check, ChevronsUpDown, Loader2, User, X } from "lucide-react";
-import type { UserSearchResult } from "@/features/users/data/api";
+import type { UserSearchResult } from "@/features/users";
 import {
   fetchUserByEmail,
-  fetchUserById,
-} from "@/features/users/data/api";
-import { useUserSearch } from "@/features/users/data/hooks";
+  fetchUserById, useUserSearch
+} from "@/features/users";
+
 import {
   Popover,
   PopoverContent,

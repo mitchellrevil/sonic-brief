@@ -66,6 +66,7 @@ export interface PromptManagementActions {
     prompt_metadata?: PromptMetadata | null,
     recording_disclaimer_enabled?: boolean,
     recording_disclaimer?: string | null,
+    transcription_phrases?: Array<string>,
   ) => Promise<void>;
 }
 

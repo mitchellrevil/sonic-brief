@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from 'react';
 import { Cloud, Loader2, WifiOff } from 'lucide-react';
-import { useUploadQueue } from '@/hooks/useUploadQueue';
+import { useUploadQueue } from '@/features/uploads';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';

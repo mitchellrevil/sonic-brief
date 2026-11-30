@@ -16,7 +16,7 @@ class JobStatus:
     Canonical job status constants.
     
     LIFECYCLE:
-    1. UPLOADED - Job created, waiting for processing
+    1. QUEUED - Upload accepted, waiting for processing (UPLOADED is legacy)
     2. TRANSCRIBING - Audio transcription or text extraction in progress  
     3. TRANSCRIBED - Transcription/text extraction complete, ready for analysis
     4. ANALYSING - AI analysis in progress
@@ -27,6 +27,7 @@ class JobStatus:
     
     # Lifecycle statuses
     UPLOADED = "uploaded"
+    QUEUED = "queued"
     TRANSCRIBING = "transcribing"
     TRANSCRIBED = "transcribed"
     ANALYSING = "analysing"
@@ -39,6 +40,7 @@ class JobStatus:
         """Return all valid job statuses."""
         return {
             cls.UPLOADED,
+            cls.QUEUED,
             cls.TRANSCRIBING,
             cls.TRANSCRIBED,
             cls.ANALYSING,
@@ -70,3 +72,32 @@ class JobStatus:
     def is_in_progress(cls, status: str) -> bool:
         """Check if a status indicates active processing."""
         return status in cls.in_progress_states()
+
+    @classmethod
+    def eligible_for_processing(cls) -> Set[str]:
+        """Return statuses that may enter or resume the processing pipeline."""
+        return {
+            cls.QUEUED,
+            cls.UPLOADED,
+            cls.TRANSCRIBING,
+            cls.TRANSCRIBED,
+            cls.ANALYSING,
+        }
+
+
+class DocumentStatus:
+    """Canonical per-source document status constants within a job."""
+
+    PENDING = "pending"
+    UPLOADING = "uploading"
+    UPLOADED = "uploaded"
+    UPLOAD_FAILED = "upload_failed"
+    PROCESSING = "processing"
+    PROCESSED = "processed"
+    PROCESSING_FAILED = "processing_failed"
+    REMOVED = "removed"
+
+    @classmethod
+    def pending_extraction_states(cls) -> Set[str]:
+        """Return source statuses that still need text extraction or Speech polling."""
+        return {cls.UPLOADED, cls.PROCESSING}

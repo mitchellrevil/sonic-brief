@@ -1,5 +1,5 @@
 """
-Unit tests for StorageService.
+Unit tests for BlobFiles.
 
 Tests file upload, text upload, PDF generation, DOCX generation, and error handling.
 """
@@ -10,7 +10,8 @@ import tempfile
 import os
 from datetime import datetime
 
-from services.storage_service import StorageService, StorageServiceError
+from analysis.document_exports import AnalysisDocumentExports
+from blob_files import BlobFiles, StorageServiceError
 
 
 @pytest.mark.unit
@@ -110,7 +111,7 @@ class TestStorageServiceGenerateAndUploadPdf:
         mock_blob_client.url = "https://teststorage.blob.core.windows.net/recordings/test.pdf"
 
         # Execute
-        result = storage_service.generate_and_upload_pdf(analysis_text, blob_url)
+        result = AnalysisDocumentExports(storage_service).generate_and_upload_pdf(analysis_text, blob_url)
 
         # Verify
         assert result == mock_blob_client.url
@@ -122,7 +123,7 @@ class TestStorageServiceGenerateAndUploadPdf:
 
         # Execute & Verify
         with pytest.raises(StorageServiceError, match="Error generating/uploading PDF"):
-            storage_service.generate_and_upload_pdf("analysis", "blob.pdf")
+            AnalysisDocumentExports(storage_service).generate_and_upload_pdf("analysis", "blob.pdf")
 
 
 @pytest.mark.unit
@@ -139,7 +140,7 @@ class TestStorageServiceGenerateAndUploadDocx:
         mock_blob_client.url = "https://teststorage.blob.core.windows.net/recordings/test.docx"
 
         # Execute
-        result = storage_service.generate_and_upload_docx(analysis_text, blob_url)
+        result = AnalysisDocumentExports(storage_service).generate_and_upload_docx(analysis_text, blob_url)
 
         # Verify
         assert result == mock_blob_client.url
@@ -151,7 +152,7 @@ class TestStorageServiceGenerateAndUploadDocx:
 
         # Execute & Verify
         with pytest.raises(StorageServiceError, match="Error generating/uploading DOCX"):
-            storage_service.generate_and_upload_docx("analysis", "blob.docx")
+            AnalysisDocumentExports(storage_service).generate_and_upload_docx("analysis", "blob.docx")
 
     def test_generate_and_upload_docx_fallback_when_markdown_missing(self, storage_service):
         """If markdown-it-py is not installed, DOCX generation should still succeed via fallback."""
@@ -163,14 +164,14 @@ class TestStorageServiceGenerateAndUploadDocx:
 
         # Simulate missing markdown_it module
         with patch.dict('sys.modules', {'markdown_it': None}):
-            result = storage_service.generate_and_upload_docx(analysis_text, blob_url)
+            result = AnalysisDocumentExports(storage_service).generate_and_upload_docx(analysis_text, blob_url)
 
         assert result == mock_blob_client.url
         mock_blob_client.upload_blob.assert_called()
 
 @pytest.mark.unit
 class TestStorageServiceInitialization:
-    """Test StorageService initialization."""
+    """Test BlobFiles initialization."""
 
     def test_init_with_provided_credential(self, app_config):
         """Should initialize with provided credential."""
@@ -178,7 +179,7 @@ class TestStorageServiceInitialization:
         mock_credential = Mock()
         mock_blob_client = Mock()
 
-        service = StorageService(
+        service = BlobFiles(
             config=app_config,
             credential=mock_credential,
             blob_service_client=mock_blob_client
@@ -194,7 +195,7 @@ class TestStorageServiceInitialization:
         mock_cred_instance = Mock()
         mock_cred_class.return_value = mock_cred_instance
 
-        service = StorageService(config=app_config)
+        service = BlobFiles(config=app_config)
 
         assert service.credential == mock_cred_instance
         mock_cred_class.assert_called_once()
@@ -203,13 +204,33 @@ class TestStorageServiceInitialization:
     def test_init_credential_import_failure(self, mock_cred_class, app_config):
         """Should set credential to None if import fails."""
         app_config.storage_account_key = None
-        service = StorageService(config=app_config)
+        service = BlobFiles(config=app_config)
 
         assert service.credential is None
 
     def test_init_prefers_storage_account_key(self, app_config):
         app_config.storage_account_key = "test-storage-key"
 
-        service = StorageService(config=app_config, blob_service_client=Mock())
+        service = BlobFiles(config=app_config, blob_service_client=Mock())
 
         assert service.credential == "test-storage-key"
+
+
+@pytest.mark.parametrize("blob_url, allowed", [
+    ("https://account/recordings/file.txt", True),
+    ("https://account/recordings/nested/file%20name.txt", True),
+    ("https://other/recordings/file.txt", False),
+    ("http://account/recordings/file.txt", False),
+    ("https://account/recordings-other/file.txt", False),
+    ("https://account/recordings/file.txt?sig=secret", False),
+    ("https://account/recordings/file.txt#fragment", False),
+])
+def test_recording_reference_stays_in_configured_unsigned_container(blob_url, allowed):
+    from types import SimpleNamespace
+    from blob_files import is_recording_blob_url
+
+    config = SimpleNamespace(
+        storage_account_url="https://account",
+        storage_recordings_container="recordings",
+    )
+    assert is_recording_blob_url(blob_url, config) is allowed

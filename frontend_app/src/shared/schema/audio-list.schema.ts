@@ -3,6 +3,7 @@ import { z } from "zod";
 export const statusEnum = z.enum([
   "all",
   "uploaded",
+  "queued",
   "processing",
   "completed",
   "failed",

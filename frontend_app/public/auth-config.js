@@ -1,1 +1,1 @@
-window.__COMMUNITY_BRIEF_CONFIG__ = {};
+window.__SONIC_BRIEF_CONFIG__ = {};

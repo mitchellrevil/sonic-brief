@@ -67,10 +67,10 @@ export function MobileLayout({
             className="bg-background/70 absolute inset-0 backdrop-blur-sm"
             onClick={() => upload.setShowSelector(false)}
           />
-          <div className="bg-background absolute top-0 bottom-0 left-0 flex w-full max-w-sm flex-col border-r shadow-lg">
+          <div className="bg-background absolute bottom-0 left-0 top-0 flex w-full max-w-sm flex-col border-r shadow-lg">
             <button
               onClick={() => upload.setShowSelector(false)}
-              className="hover:bg-muted absolute top-4 right-4 z-50 rounded-md p-2"
+              className="hover:bg-muted absolute right-4 top-4 z-50 rounded-md p-2"
             >
               ✕
             </button>

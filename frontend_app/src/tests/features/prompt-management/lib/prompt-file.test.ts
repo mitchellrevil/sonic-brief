@@ -14,7 +14,9 @@ const prompt: PromptTemplate = {
   business_unit_id: "business-unit-1",
   name: "Interview summary",
   prompts: { summary: "Summarise the interview" },
-  pre_session_talking_points: [{ fields: [{ name: "goal" }] }],
+  pre_session_talking_points: [
+    { fields: [{ name: "goal", type: "text", transcription_hint: true }] },
+  ],
   in_session_talking_points: [{ fields: [{ name: "decisions" }] }],
   created_at: 1,
   updated_at: 2,
@@ -32,9 +34,25 @@ const prompt: PromptTemplate = {
   prompt_metadata: { development: true, test: false },
   recording_disclaimer_enabled: true,
   recording_disclaimer: "This meeting is recorded.",
+  transcription_phrases: ["EHCP", "Athersley"],
 };
 
 describe("prompt files", () => {
+  it("preserves vocabulary on export/import and accepts older files without it", () => {
+    const file = serializePromptFile(prompt);
+    expect(parsePromptFile(file).template.transcription_phrases).toEqual([
+      "EHCP",
+      "Athersley",
+    ]);
+    expect(parsePromptFile(file).template.pre_session_talking_points).toEqual(
+      prompt.pre_session_talking_points,
+    );
+    const older = JSON.parse(file);
+    delete older.template.transcription_phrases;
+    expect(
+      parsePromptFile(JSON.stringify(older)).template.transcription_phrases,
+    ).toEqual([]);
+  });
   it("accepts prompts up to 25,000 characters", () => {
     const serialized = serializePromptFile({
       ...prompt,
@@ -58,7 +76,7 @@ describe("prompt files", () => {
     const imported = parsePromptFile(serialized);
 
     expect(raw).toMatchObject({
-      format: "community-brief-prompt",
+      format: "sonic-brief-prompt",
       format_version: 1,
       template: {
         name: prompt.name,
@@ -94,7 +112,7 @@ describe("prompt files", () => {
   it("applies V1 defaults when optional fields are absent", () => {
     const imported = parsePromptFile(
       JSON.stringify({
-        format: "community-brief-prompt",
+        format: "sonic-brief-prompt",
         format_version: 1,
         template: { name: "Minimal", prompts: {} },
       }),
@@ -114,20 +132,20 @@ describe("prompt files", () => {
   it("rejects invalid, unsupported, malformed, and oversized files", async () => {
     expect(() => parsePromptFile("not-json")).toThrow("not valid JSON");
     expect(() => parsePromptFile(JSON.stringify({ format: "other" }))).toThrow(
-      "not a Community Brief",
+      "not a Sonic Brief",
     );
     expect(() =>
       parsePromptFile(
         JSON.stringify({
-          format: "community-brief-prompt",
+          format: "sonic-brief-prompt",
           format_version: 2,
         }),
       ),
-    ).toThrow("Update Community Brief");
+    ).toThrow("Update Sonic Brief");
     expect(() =>
       parsePromptFile(
         JSON.stringify({
-          format: "community-brief-prompt",
+          format: "sonic-brief-prompt",
           format_version: 1,
           template: { name: "Broken", prompts: "wrong" },
         }),

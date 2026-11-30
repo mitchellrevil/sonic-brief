@@ -4,14 +4,20 @@ from datetime import UTC, datetime
 from typing import Any, Dict
 import uuid
 
+from azure.core.exceptions import AzureError
+
 from ...core.errors.domain import ApplicationError, ErrorCode, ResourceNotFoundError, ValidationError
 from ...core.logging import get_logger
+from ...core.telemetry import trace_metadata, emit_feature
+from ...models.job_status import IN_PROGRESS_STATUSES, has_live_processing_claim
 from ...repositories.jobs import JobRepository
 from ..storage.blob_service import StorageService
+from .processing_queue import initialise_single_file_run, processing_command
+from .reprocess_queue import ReprocessCommandPublisher, ReprocessQueueError
 
 logger = get_logger(__name__)
 
-ADMIN_REPROCESS_ERRORS = (RuntimeError, OSError, ValueError, TypeError)
+ADMIN_REPROCESS_ERRORS = (AzureError, RuntimeError, OSError, ValueError, TypeError)
 
 
 class AdminJobReprocessService:
@@ -21,9 +27,11 @@ class AdminJobReprocessService:
         self,
         storage_service: StorageService,
         job_repository: JobRepository,
+        command_publisher: ReprocessCommandPublisher | None = None,
     ):
         self.repository = job_repository
         self.storage = storage_service
+        self.command_publisher = command_publisher
 
     async def reprocess_blob(self, job_id: str, current_user: Dict[str, Any]) -> Dict[str, Any]:
         correlation_id = str(uuid.uuid4())
@@ -44,6 +52,27 @@ class AdminJobReprocessService:
                 correlation_id=correlation_id,
             )
             raise ResourceNotFoundError("job", job_id)
+
+        sources = job.get("documents") or []
+        if sources and (len(sources) != 1 or sources[0].get("id") != job_id):
+            raise ValidationError("Use the source document recovery actions for this job.")
+
+        if job.get("status") in IN_PROGRESS_STATUSES or has_live_processing_claim(job):
+            raise self._recovery_conflict(
+                job_id,
+                "Job processing is already in progress.",
+            )
+
+        recovery = job.get("telemetry_recovery")
+        is_retry = (
+            job.get("status") in {"queued", "uploaded"}
+            and isinstance(recovery, dict)
+            and recovery.get("initiator") == "administrator_recovery"
+            and recovery.get("operation_id") == job.get("reset_correlation_id")
+        )
+
+        if is_retry:
+            return await self._publish_recovery(job, user_id, recovery)
 
         file_path = job.get("file_path")
         if not file_path:
@@ -115,8 +144,13 @@ class AdminJobReprocessService:
 
         reset_timestamp = datetime.now(UTC).isoformat()
 
-        job["status"] = "uploaded"
+        job["status"] = "queued"
+        job.pop("transcription_id", None)
+        job.pop("analysis_evidence_path", None)
+        job["file_name"] = file_name
         job["file_path"] = new_blob_url
+        job["file_size_bytes"] = len(blob_data)
+        initialise_single_file_run(job, correlation_id)
         job["transcription_file_path"] = None
         job["analysis_file_path"] = None
         job["analysis_attempts"] = []
@@ -127,6 +161,15 @@ class AdminJobReprocessService:
         job["reset_at"] = reset_timestamp
         job["reset_by"] = user_id
         job["reset_correlation_id"] = correlation_id
+        job.pop("processing_claim", None)
+        job["telemetry_context"] = trace_metadata()
+        recovery = {
+            "operation_id": correlation_id,
+            "user_id": user_id,
+            "initiator": "administrator_recovery",
+            "queue_status": "pending",
+        }
+        job["telemetry_recovery"] = recovery
 
         logger.info(
             "admin_job_reprocess_job_update_started",
@@ -135,7 +178,16 @@ class AdminJobReprocessService:
             correlation_id=correlation_id,
         )
         try:
-            await self.repository.replace(job_id, job)
+            saved = await self.repository.replace_if_unchanged(
+                job_id,
+                job,
+                expected_etag=job.get("_etag"),
+            )
+            if not saved:
+                raise self._recovery_conflict(
+                    job_id,
+                    "Job changed while recovery was being prepared. Retry after checking its status.",
+                )
             from .job_service import invalidate_job_cache
 
             await invalidate_job_cache(job_id)
@@ -154,17 +206,85 @@ class AdminJobReprocessService:
                 details={"job_id": job_id, "correlation_id": correlation_id},
             )
 
+        return await self._publish_recovery(job, user_id, recovery)
+
+    async def _publish_recovery(
+        self,
+        job: Dict[str, Any],
+        user_id: Any,
+        recovery: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        job_id = str(job["id"])
+        correlation_id = str(recovery["operation_id"])
+        try:
+            if self.command_publisher is None:
+                raise ReprocessQueueError("Initial processing queue is unavailable")
+            await self.command_publisher.publish(processing_command(job))
+        except ReprocessQueueError as exc:
+            raise ApplicationError(
+                "Job recovery could not be queued. Please retry.",
+                error_code=ErrorCode.SERVICE_UNAVAILABLE,
+                status_code=503,
+                details={"job_id": job_id, "correlation_id": correlation_id},
+            ) from exc
+
+        # Record successful publication only if the worker has not claimed the
+        # job in the meantime. A failed conditional update must never overwrite it.
+        try:
+            latest_job = await self.repository.get_by_id(job_id)
+            if (
+                latest_job
+                and latest_job.get("status") in {"queued", "uploaded"}
+                and not has_live_processing_claim(latest_job)
+                and latest_job.get("reset_correlation_id") == correlation_id
+            ):
+                latest_recovery = dict(latest_job.get("telemetry_recovery") or {})
+                latest_recovery["queue_status"] = "queued"
+                latest_job["telemetry_recovery"] = latest_recovery
+                await self.repository.replace_if_unchanged(
+                    job_id,
+                    latest_job,
+                    expected_etag=latest_job.get("_etag"),
+                )
+        except ADMIN_REPROCESS_ERRORS:
+            logger.warning(
+                "admin_job_reprocess_queue_status_update_failed",
+                job_id=job_id,
+                correlation_id=correlation_id,
+                exc_info=True,
+            )
+
+        from .job_service import invalidate_job_cache
+
+        await invalidate_job_cache(job_id)
         logger.info(
             "admin_job_reprocess_completed",
             job_id=job_id,
             user_id=user_id,
             correlation_id=correlation_id,
         )
-
+        emit_feature(
+            "reprocessing",
+            "succeeded",
+            user_id=user_id,
+            job_id=job_id,
+            operation_id=correlation_id,
+            milestone="queued",
+            initiator="administrator_recovery",
+        )
         return {
             "status": "success",
-            "message": "Job reset and blob re-uploaded for reprocessing",
+            "message": "Job reset and queued for reprocessing",
             "job_id": job_id,
-            "blob_url": new_blob_url,
+            "blob_url": job["file_path"],
             "correlation_id": correlation_id,
         }
+
+    @staticmethod
+    def _recovery_conflict(job_id: str, message: str) -> ApplicationError:
+        return ApplicationError(
+            message,
+            error_code=ErrorCode.RESOURCE_CONFLICT,
+            status_code=409,
+            details={"job_id": job_id},
+        )

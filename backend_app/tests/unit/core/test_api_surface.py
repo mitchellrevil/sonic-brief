@@ -1,7 +1,9 @@
-from fastapi_limiter.depends import RateLimiter
+import pytest
 from fastapi.testclient import TestClient
 from fastapi.routing import APIRoute
+from fastapi_limiter.depends import RateLimiter
 
+from app.core.rate_limit import close_rate_limiter, init_rate_limiter
 from app.main import app
 
 
@@ -35,6 +37,7 @@ def test_openapi_exposes_only_api_v1_and_unversioned_health_routes():
     assert "/health/live" in paths
     assert "/health/ready" in paths
     assert "/api/v1/jobs" in paths
+    assert "/api/v1/upload/complete" in paths
     assert "/api/v1/auth/login" in paths
     assert "/api/v1/folders" in paths
     assert "/api/v1/templates/{template_id}" in paths
@@ -45,6 +48,7 @@ def test_openapi_exposes_only_api_v1_and_unversioned_health_routes():
     assert "/api/v1/agent-runs" in paths
     assert not any(path.startswith("/api/v1/prompts/") for path in paths)
     for retired_path in (
+        "/api/v1/jobs/{job_id}/documents/{document_id}/upload",
         "/api/v1/prompt-folders",
         "/api/v1/meeting-types",
         "/api/v1/prompt-agent/stream",
@@ -98,13 +102,39 @@ def test_sensitive_route_groups_have_fastapi_limiter_dependency():
     assert missing == []
 
 
-def test_swagger_docs_csp_allows_fastapi_swagger_ui_bootstrap():
-    response = TestClient(app).get("/docs")
+@pytest.mark.parametrize("path", ["/api/docs", "/api/docs/oauth2-redirect", "/api/redoc"])
+def test_docs_csp_allows_documentation_bootstrap(path):
+    response = TestClient(app).get(path)
 
     assert response.status_code == 200
     csp = response.headers["Content-Security-Policy"]
     assert "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net" in csp
     assert "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net" in csp
+
+
+def test_documentation_uses_schema_and_oauth_redirect_through_linked_backend():
+    client = TestClient(app)
+
+    swagger = client.get("/api/docs").text
+    assert "url: '/api/openapi.json'" in swagger
+    assert "window.location.origin + '/api/docs/oauth2-redirect'" in swagger
+    assert 'spec-url="/api/openapi.json"' in client.get("/api/redoc").text
+
+    response = client.get("/api/openapi.json")
+    assert response.status_code == 200
+    assert "/api/v1/jobs" in response.json()["paths"]
+    assert "/api/docs" not in response.json()["paths"]
+
+
+@pytest.mark.asyncio
+async def test_protected_api_still_rejects_unauthenticated_requests():
+    await init_rate_limiter(None)
+    try:
+        response = TestClient(app).get("/api/v1/auth/me")
+
+        assert response.status_code == 401
+    finally:
+        await close_rate_limiter()
 
 
 def test_default_csp_keeps_inline_scripts_blocked_outside_docs():

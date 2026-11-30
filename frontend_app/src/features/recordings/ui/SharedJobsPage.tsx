@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   Users,
 } from "lucide-react";
+import { getSharedJobsQuery } from "../data/queries";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,8 +18,6 @@ import { PageHeading } from "@/components/ui/page-heading";
 import { EnhancedPagination } from "@/components/ui/pagination";
 import { RecordingCardSkeletonGrid } from "@/components/ui/recording-card-skeleton";
 import { SmartBreadcrumb } from "@/components/ui/smart-breadcrumb";
-import { getSharedJobs } from "@/features/recordings/data/api";
-import { recordingsKeys } from "@/features/recordings/data/keys";
 import { AudioRecordingCard } from "@/features/recordings/ui/AudioRecordingCard";
 import { useBreadcrumbs } from "@/hooks/useBreadcrumbs";
 import { listContainerStagger, listItemFadeInUp } from "@/lib/motion";
@@ -36,14 +35,7 @@ export function SharedJobsPage() {
     isLoading,
     error,
   } = useQuery({
-    queryKey: recordingsKeys.sharedJobs(currentPage, pageSize, search, filter),
-    queryFn: () =>
-      getSharedJobs({
-        search: search || undefined,
-        scope: filter,
-        limit: pageSize,
-        offset: (currentPage - 1) * pageSize,
-      }),
+    ...getSharedJobsQuery(currentPage, pageSize, search, filter),
     placeholderData: (previousData) => previousData,
     staleTime: 60000,
   });

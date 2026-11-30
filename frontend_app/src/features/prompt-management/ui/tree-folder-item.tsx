@@ -144,12 +144,12 @@ export const TreeFolderItem = memo(function TreeFolderItemView({
     <motion.div
       role="treeitem"
       aria-expanded={isExpanded}
-      className="w-full min-w-0 max-w-[320px]"
+      className="box-border w-full min-w-0 max-w-full overflow-hidden"
       variants={listItemFadeInUp}
     >
       <div
         className={cn(
-          "group flex items-center gap-1.5 py-1 px-2 rounded-md text-sm cursor-pointer transition-all w-full min-w-0 max-w-[320px] overflow-hidden",
+          "group box-border flex w-full min-w-0 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-2 py-1 text-sm transition-all",
           "hover:bg-muted/50 text-muted-foreground hover:text-foreground",
           isSelected && "bg-accent text-accent-foreground font-medium",
           isDragOver && "bg-blue-100 dark:bg-blue-900/50 ring-2 ring-blue-500 ring-inset"

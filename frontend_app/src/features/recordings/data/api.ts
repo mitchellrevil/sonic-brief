@@ -1,4 +1,12 @@
-import { BlockBlobClient } from "@azure/storage-blob";
+import {
+  DirectUploadUnavailableError,
+  UploadCancelledError,
+  isUploadCancelledError,
+  throwIfUploadCancelled,
+  transferFileToBlob,
+} from "./renewable-blob-upload";
+import { completeUploadedFile, validateUploadCompletion } from './upload-completion';
+import type { UploadCompletionPayload, UploadedBlobCompletion } from './upload-completion';
 import type { AudioListValues } from "@/shared/schema/audio-list.schema";
 import type { AudioUploadMetadata } from "@/types/audio-upload";
 import type {
@@ -11,6 +19,7 @@ import type {
   JobShareResponse,
   JobSharingInfo,
   PaginatedResponse,
+  RecordingListItem,
   RefinementHistoryEntry,
   RefinementHistoryResponse,
   ReprocessRequest,
@@ -19,6 +28,8 @@ import type {
   TeamsJobSource,
   UploadResponse,
 } from "@/types/api";
+import { captureException, exposeFeature, featureEvent } from "@/lib/telemetry";
+import { isTeamsRecordingsEnabled } from "@/config/runtime-config";
 import { 
   ADMIN_DELETED_JOBS_API, 
   ADMIN_JOB_REPROCESS_BLOB_API,
@@ -30,19 +41,21 @@ import {
   JOB_TRANSCRIPTION_SPEAKERS_API,
   SHARED_JOBS_API,
   TRANSCRIPTION_API,
-  UPLOAD_COMPLETE_API,
-  UPLOAD_REQUEST_TOKEN_API,
 } from "@/shared/api/constants";
 import { fetchWithAuth } from "@/shared/api/client/fetchClient";
 import { directBackendClient, httpClient } from "@/shared/api/client/httpClient";
 import { isOnline } from "@/lib/online-status";
 import { queueRecording } from "@/lib/pwa-queue";
+import { NetworkError } from "@/lib/errors/NetworkError";
 
-export class UploadCancelledError extends Error {
-  constructor() {
-    super("Upload cancelled");
-    this.name = "UploadCancelledError";
-  }
+export { UploadCancelledError, isUploadCancelledError } from "./renewable-blob-upload";
+
+function isUploadTransportError(error: unknown): boolean {
+  if (error instanceof NetworkError) return true;
+  if (!error || typeof error !== "object") return false;
+  const failure = error as { code?: string; message?: string };
+  return failure.code === "ERR_NETWORK" || failure.code === "ECONNABORTED" ||
+    failure.code === "REQUEST_SEND_ERROR" || failure.message?.includes("Network Error") === true;
 }
 
 export interface TeamsImportJob {
@@ -63,34 +76,6 @@ export interface TeamsImportJob {
 export async function getTeamsImportJobs(): Promise<Array<TeamsImportJob>> {
   const response = await httpClient.get(`${JOBS_API}/teams-imports`);
   return response.data;
-}
-
-export function isUploadCancelledError(error: unknown, signal?: AbortSignal): boolean {
-  if (signal?.aborted || error instanceof UploadCancelledError) {
-    return true;
-  }
-
-  if (!error || typeof error !== "object") {
-    return false;
-  }
-
-  const cancelledError = error as { code?: string; name?: string };
-  return cancelledError.code === "ERR_CANCELED" || cancelledError.name === "AbortError";
-}
-
-function throwIfUploadCancelled(signal?: AbortSignal): void {
-  if (signal?.aborted) {
-    throw new UploadCancelledError();
-  }
-}
-
-async function cleanupCancelledDirectUpload(blockBlobClient: BlockBlobClient): Promise<void> {
-  try {
-    await blockBlobClient.deleteIfExists();
-  } catch {
-    // Azure discards uncommitted blocks automatically. Do not hide cancellation
-    // if best-effort deletion races with the aborted transfer.
-  }
 }
 
 /**
@@ -205,15 +190,24 @@ export async function getAudioRecordings(
  * console.log(transcription);
  * ```
  */
-export async function getAudioTranscription(id: string) {
-  const url = TRANSCRIPTION_API(id);
-  const response = await httpClient.get<string>(url, { responseType: 'text' });
+export async function getAudioTranscription(id: string, signal?: AbortSignal, documentId?: string) {
+  const url = TRANSCRIPTION_API(id) + (documentId ? `?document_id=${encodeURIComponent(documentId)}` : "");
+  const response = await httpClient.get<string>(url, { responseType: 'text', signal });
   return response.data || '';
 }
 
+function stripUrlQuery(value?: string): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  const clean = value.split("?", 1)[0].split("#", 1)[0];
+  return clean || undefined;
+}
+
 export async function downloadAnalysisDocument(jobId: string, analysisFilePath?: string): Promise<Blob> {
+  const cleanAnalysisFilePath = stripUrlQuery(analysisFilePath);
   const response = await httpClient.get(JOB_ANALYSIS_DOCUMENT_API(jobId), {
-    params: analysisFilePath ? { analysis_file_path: analysisFilePath } : undefined,
+    params: cleanAnalysisFilePath ? { analysis_file_path: cleanAnalysisFilePath } : undefined,
     responseType: 'blob',
   });
   return response.data instanceof Blob
@@ -227,9 +221,10 @@ export async function updateTranscriptionSpeakerNames(
   jobId: string,
   speakerNames: Record<string, string>
 ): Promise<{ status: number; transcription: string }> {
+  const actionId = featureEvent("speaker_edit", "attempted", { job_id: jobId });
   const response = await httpClient.patch(JOB_TRANSCRIPTION_SPEAKERS_API(jobId), {
     speaker_names: speakerNames,
-  });
+  }, { headers: { "X-Activity-ID": actionId } });
   return response.data;
 }
 
@@ -291,8 +286,10 @@ export async function reprocessJob(
   jobId: string,
   request: ReprocessRequest
 ): Promise<ReprocessResponse> {
+  exposeFeature("reprocessing", { job_id: jobId });
+  const actionId = featureEvent("reprocessing", "attempted", { job_id: jobId, initiator: "user" });
   const response = await httpClient.post(JOB_REPROCESS_API(jobId), request, {
-    headers: { "Idempotency-Key": crypto.randomUUID() },
+    headers: { "Idempotency-Key": actionId, "X-Activity-ID": actionId },
   });
   return response.data;
 }
@@ -300,7 +297,7 @@ export async function reprocessJob(
 /**
  * Admin endpoint to retry/reprocess a job by resubmitting the blob.
  * 
- * This downloads the original blob, reuploads it, resets the job to 'uploaded' status,
+ * This downloads the original blob, reuploads it, resets the job to 'queued' status,
  * clears all analysis data, and lets the Azure Functions blob trigger handle reprocessing.
  * Results in a single attempt from scratch (full retranscription + analysis).
  * 
@@ -350,8 +347,8 @@ export async function getRefinementSuggestions(jobId: string): Promise<{
  *   2. PUT file directly to Azure Blob Storage via SAS URL
  *   3. Complete the upload so the backend verifies the blob and creates the job
  *
- * Benefits: file transferred once (browser→blob), no backend memory pressure,
- * bypasses Static Web App 30 MB limit, works for files up to 5 TB.
+ * Benefits: file transferred once (browserâ†’blob), no backend memory pressure,
+ * bypasses Static Web App 30 MB limit, accepts files up to 1 GiB.
  *
  * @param {File} file - The audio file to upload
  * @param {string} prompt_category_id - Category for the prompt template
@@ -396,8 +393,19 @@ export async function uploadFile(
   uploadMetadata?: AudioUploadMetadata,
   signal?: AbortSignal,
   onPhaseChange?: (phase: "uploading" | "finalizing") => void,
+  recoveryOptions: {
+    queueWhenOffline?: boolean;
+    onBlobUploaded?: (receipt: UploadedBlobCompletion) => Promise<void>;
+  } = {},
 ): Promise<UploadResponse> {
   throwIfUploadCancelled(signal);
+  const source = uploadMetadata?.teams_event_id ? "teams" : uploadMetadata?.recording_settings?.capture_mode ? "recording" : "upload";
+  exposeFeature("submission", { source, template_id: prompt_subcategory_id });
+  exposeFeature("processing", { source, template_id: prompt_subcategory_id });
+  if (source === "teams" && isTeamsRecordingsEnabled()) exposeFeature("teams_import", { template_id: prompt_subcategory_id });
+  const uploadActionId = featureEvent("submission", "attempted", { source, template_id: prompt_subcategory_id }, uploadMetadata?.activity_action_id);
+  uploadMetadata = { ...uploadMetadata, activity_action_id: uploadActionId };
+  if (source === "teams" && isTeamsRecordingsEnabled()) featureEvent("teams_import", "attempted", { source, template_id: prompt_subcategory_id }, uploadActionId);
 
   try {
     return await uploadFileDirect(
@@ -409,39 +417,46 @@ export async function uploadFile(
       uploadMetadata,
       signal,
       onPhaseChange,
+      uploadActionId,
+      recoveryOptions.onBlobUploaded,
     );
   } catch (directError: any) {
     if (isUploadCancelledError(directError, signal)) {
+      featureEvent("submission", "cancelled", { source, template_id: prompt_subcategory_id }, uploadActionId);
       throw new UploadCancelledError();
     }
 
     // If the direct upload infrastructure isn't available, use the multipart
     // backend upload path.
-    const status = directError?.response?.status;
-    if (status === 404 || status === 405) {
+    if (directError instanceof DirectUploadUnavailableError && !recoveryOptions.onBlobUploaded) {
       console.warn('[upload] Direct upload not available, using multipart upload');
-      return uploadFileMultipart(
-        file,
-        prompt_category_id,
-        prompt_subcategory_id,
-        preSessionFormData,
-        onProgress,
-        uploadMetadata,
-        signal,
-      );
+      try {
+        return await uploadFileMultipart(
+          file,
+          prompt_category_id,
+          prompt_subcategory_id,
+          preSessionFormData,
+          onProgress,
+          uploadMetadata,
+          signal,
+          uploadActionId,
+          recoveryOptions.queueWhenOffline !== false,
+        );
+      } catch (error) {
+        featureEvent("submission", isUploadCancelledError(error, signal) ? "cancelled" : "failed", { source, template_id: prompt_subcategory_id }, uploadActionId);
+        if (!isUploadCancelledError(error, signal)) captureException(error, { action_id: uploadActionId });
+        throw error;
+      }
     }
 
     // Check for Network Error (Offline)
-    const isNetworkError =
-      (directError.message && directError.message.includes('Network Error')) ||
-      (directError.code && (directError.code === 'ERR_NETWORK' || directError.code === 'ECONNABORTED'));
-
-    if (isNetworkError) {
+    if (recoveryOptions.queueWhenOffline !== false && isUploadTransportError(directError)) {
       try {
         const offline = !(await isOnline());
+        throwIfUploadCancelled(signal);
 
         if (offline) {
-          await queueRecording(file, {
+          const queuedId = await queueRecording(file, {
             categoryId: prompt_category_id,
             subcategoryId: prompt_subcategory_id,
             preSessionData: preSessionFormData,
@@ -451,18 +466,23 @@ export async function uploadFile(
           });
 
           return {
-            job_id: `queued-${Date.now()}`,
+            job_id: queuedId,
             status: "queued",
             message: "Recording queued for upload",
             queued: true,
           };
         }
-      } catch (_queueError) {
+      } catch (queueError) {
+        if (isUploadCancelledError(queueError, signal)) throw new UploadCancelledError();
+        featureEvent("offline_queue", "failed", { template_id: prompt_subcategory_id }, uploadActionId);
+        captureException(queueError, { action_id: uploadActionId });
         // fall through
       }
     }
 
     // For other errors (auth, server error, rate-limit) propagate as-is
+    featureEvent("submission", "failed", { source, template_id: prompt_subcategory_id }, uploadActionId);
+    captureException(directError, { action_id: uploadActionId });
     throw directError;
   }
 }
@@ -480,68 +500,22 @@ async function uploadFileDirect(
   uploadMetadata?: AudioUploadMetadata,
   signal?: AbortSignal,
   onPhaseChange?: (phase: "uploading" | "finalizing") => void,
+  uploadActionId?: string,
+  onBlobUploaded?: (receipt: UploadedBlobCompletion) => Promise<void>,
 ): Promise<UploadResponse> {
-  // --- Step 1: Request a write-only SAS URL from the backend -------------
   onPhaseChange?.("uploading");
-  const tokenResponse = await httpClient.post(UPLOAD_REQUEST_TOKEN_API, {
-    filename: file.name,
-    content_type: file.type || undefined,
-    file_size: file.size,
-  }, { signal });
-  throwIfUploadCancelled(signal);
-  const { sas_url, blob_url, filename: uploadFilename } = tokenResponse.data as {
-    sas_url: string;
-    blob_url: string;
-    blob_name: string;
-    container: string;
-    expiry: string;
-    filename: string;
-  };
+  const { blob_url, filename } = await transferFileToBlob(file, {
+    signal,
+    actionId: uploadActionId,
+    onProgress: (loaded) => onProgress?.({
+      loaded, total: file.size, percentage: file.size > 0 ? loaded / file.size * 100 : 0,
+    }),
+  });
 
-  // --- Step 2: Upload directly to Azure Blob Storage ---------------------
-  const blockBlobClient = new BlockBlobClient(sas_url);
-
-  try {
-    await blockBlobClient.uploadData(file, {
-      abortSignal: signal,
-      blobHTTPHeaders: {
-        blobContentType: file.type || "application/octet-stream",
-      },
-      blockSize: 4 * 1024 * 1024, // 4 MB blocks
-      concurrency: 4,
-      onProgress: (ev) => {
-        if (onProgress && !signal?.aborted) {
-          const percentage = file.size > 0 ? (ev.loadedBytes / file.size) * 100 : 0;
-          onProgress({
-            loaded: ev.loadedBytes,
-            total: file.size,
-            percentage,
-          });
-        }
-      },
-    });
-  } catch (error) {
-    if (isUploadCancelledError(error, signal)) {
-      // The upload SAS is scoped to this one blob and includes delete permission,
-      // so a cancelled transfer cannot leave a committed partial blob behind.
-      await cleanupCancelledDirectUpload(blockBlobClient);
-      throw new UploadCancelledError();
-    }
-    throw error;
-  }
-
-  // uploadData may resolve just before the abort is observed. Delete the now
-  // committed blob before crossing the synchronous finalisation boundary.
-  if (signal?.aborted) {
-    await cleanupCancelledDirectUpload(blockBlobClient);
-    throw new UploadCancelledError();
-  }
-
-  // --- Step 3: Notify backend to create the job record -------------------
   onPhaseChange?.("finalizing");
-  const completePayload: Record<string, any> = {
+  const completePayload: UploadCompletionPayload = {
     blob_url,
-    filename: uploadFilename || file.name,
+    filename,
     prompt_category_id,
     prompt_subcategory_id,
     pre_session_form_data: preSessionFormData && Object.keys(preSessionFormData).length > 0
@@ -565,14 +539,15 @@ async function uploadFileDirect(
   if (uploadMetadata?.teams_event_id) {
     completePayload.teams_event_id = uploadMetadata.teams_event_id;
   }
-  const completeResponse = await httpClient.post(UPLOAD_COMPLETE_API, completePayload, { signal });
+  // Match the JSON request exactly and detach it from mutable form/metadata state.
+  const receipt: UploadedBlobCompletion = {
+    payload: JSON.parse(JSON.stringify(completePayload)) as UploadCompletionPayload,
+    actionId: uploadActionId,
+  };
+  validateUploadCompletion(receipt);
+  await onBlobUploaded?.(receipt);
   throwIfUploadCancelled(signal);
-
-  const rawData = completeResponse.data;
-  if (rawData && !rawData.job_id && rawData.id) {
-    rawData.job_id = rawData.id;
-  }
-  return rawData as UploadResponse;
+  return completeUploadedFile(receipt, signal);
 }
 
 /**
@@ -586,6 +561,8 @@ async function uploadFileMultipart(
   onProgress?: (progress: { loaded: number; total: number; percentage: number }) => void,
   uploadMetadata?: AudioUploadMetadata,
   signal?: AbortSignal,
+  uploadActionId?: string,
+  queueWhenOffline = true,
 ): Promise<UploadResponse> {
   const formData = new FormData();
   formData.append("file", file);
@@ -607,6 +584,7 @@ async function uploadFileMultipart(
       signal,
       headers: {
         "Content-Type": "multipart/form-data",
+        "X-Activity-ID": uploadActionId,
       },
       onUploadProgress: (progressEvent) => {
         if (onProgress && progressEvent.total) {
@@ -631,30 +609,30 @@ async function uploadFileMultipart(
     if (isUploadCancelledError(error, signal)) {
       throw new UploadCancelledError();
     }
-    const isNetworkError =
-      (error.message && error.message.includes('Network Error')) ||
-      (error.code && (error.code === 'ERR_NETWORK' || error.code === 'ECONNABORTED'));
-
-    if (isNetworkError) {
+    if (queueWhenOffline && isUploadTransportError(error)) {
       try {
         const offline = !(await isOnline());
 
         if (offline) {
-          await queueRecording(file, {
+          const queuedId = await queueRecording(file, {
             categoryId: prompt_category_id,
             subcategoryId: prompt_subcategory_id,
             preSessionData: preSessionFormData,
             timestamp: Date.now(),
+            fileName: file.name,
+            uploadMetadata,
           });
 
           return {
-            job_id: `queued-${Date.now()}`,
+            job_id: queuedId,
             status: "queued",
             message: "Recording queued for upload",
             queued: true,
           };
         }
-      } catch (_queueError) {
+      } catch (queueError) {
+        featureEvent("offline_queue", "failed", { template_id: prompt_subcategory_id }, uploadActionId);
+        captureException(queueError, { action_id: uploadActionId });
         // fall through
       }
     }
@@ -778,13 +756,15 @@ export async function permanentDeleteJob(jobId: string): Promise<JobDeleteRespon
  * @see {@link getJobSharingInfo} to view current shares
  */
 export async function shareJob(jobId: string, shareRequest: JobShareRequest): Promise<JobShareResponse> {
-  const response = await httpClient.post(`${JOBS_API}/${jobId}/share`, shareRequest);
+  const actionId = featureEvent("sharing_create", "attempted", { job_id: jobId });
+  const response = await httpClient.post(`${JOBS_API}/${jobId}/share`, shareRequest, { headers: { "X-Activity-ID": actionId } });
   return response.data;
 }
 
 export async function unshareJob(jobId: string, targetUserEmail: string): Promise<{ status: string; message: string }> {
   const encodedEmail = encodeURIComponent(targetUserEmail);
-  const response = await httpClient.delete(`${JOBS_API}/${jobId}/share/${encodedEmail}`);
+  const actionId = featureEvent("sharing_remove", "attempted", { job_id: jobId });
+  const response = await httpClient.delete(`${JOBS_API}/${jobId}/share/${encodedEmail}`, { headers: { "X-Activity-ID": actionId } });
   return response.data;
 }
 
@@ -826,8 +806,8 @@ export async function fetchTranscriptionText(url: string): Promise<string> {
   return response.data;
 }
 
-export async function fetchRecordingByIdApi(recordingId: string) {
-  const response = await httpClient.get(`${JOBS_API}/${recordingId}`);
+export async function fetchRecordingByIdApi(recordingId: string, signal?: AbortSignal) {
+  const response = await httpClient.get(`${JOBS_API}/${recordingId}`, { signal });
   return response.data.job || response.data;
 }
 
@@ -836,7 +816,7 @@ export async function fetchAllJobsApi(
   offset: number = 0,
   userId?: string,
   search?: string,
-) {
+): Promise<{ status: string; jobs: Array<RecordingListItem>; total_count: number }> {
   const params: any = { limit, offset };
   if (userId) {
     params.user_id = userId;
@@ -867,10 +847,11 @@ export async function updateAnalysisDocument(
 ): Promise<AnalysisDocumentUpdateResponse> {
   const requestBody: AnalysisDocumentUpdateRequest = {
     markdown_content: textContent,
-    analysis_file_path: analysisFilePath,
+    analysis_file_path: stripUrlQuery(analysisFilePath),
   };
 
-  const response = await httpClient.put(JOB_ANALYSIS_DOCUMENT_API(jobId), requestBody);
+  const actionId = featureEvent("analysis_edit", "attempted", { job_id: jobId });
+  const response = await httpClient.put(JOB_ANALYSIS_DOCUMENT_API(jobId), requestBody, { headers: { "X-Activity-ID": actionId } });
   return response.data;
 }
 

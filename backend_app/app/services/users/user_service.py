@@ -105,6 +105,8 @@ class UserService:
             "email": email,
             "hashed_password": password_hash,
             "permission": permission or PermissionLevel.USER.value,
+            "editor_usage_agreement_accepted": False,
+            "editor_usage_agreement_accepted_at": None,
             "created_at": now_iso,
             "updated_at": now_iso,
         }
@@ -129,6 +131,57 @@ class UserService:
             "updated_at": self._now_iso(),
         }
         await self.repository.update(user_id, update_data)
+
+    async def acknowledge_editor_usage_agreement(
+        self,
+        *,
+        current_user: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        user_id = current_user.get("id")
+        if not user_id:
+            raise ValidationError("User ID not available in current session")
+
+        if current_user.get("editor_usage_agreement_accepted") is True:
+            return {
+                "editor_usage_agreement_accepted": True,
+                "editor_usage_agreement_accepted_at": current_user.get(
+                    "editor_usage_agreement_accepted_at"
+                ),
+            }
+
+        accepted_at = self._now_iso()
+        updated_user = await self.update_user(
+            user_id,
+            {
+                "editor_usage_agreement_accepted": True,
+                "editor_usage_agreement_accepted_at": accepted_at,
+                "updated_at": accepted_at,
+            },
+        )
+        return {
+            "editor_usage_agreement_accepted": True,
+            "editor_usage_agreement_accepted_at": updated_user.get(
+                "editor_usage_agreement_accepted_at",
+                accepted_at,
+            ),
+        }
+
+    async def reset_editor_usage_agreement(self, *, user_id: str) -> Dict[str, Any]:
+        reset_at = self._now_iso()
+        updated_user = await self.update_user(
+            user_id,
+            {
+                "editor_usage_agreement_accepted": False,
+                "editor_usage_agreement_accepted_at": None,
+                "updated_at": reset_at,
+            },
+        )
+        return {
+            "editor_usage_agreement_accepted": False,
+            "editor_usage_agreement_accepted_at": updated_user.get(
+                "editor_usage_agreement_accepted_at"
+            ),
+        }
 
     async def update_favourite_prompt(
         self,

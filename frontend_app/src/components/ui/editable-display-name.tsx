@@ -1,31 +1,18 @@
 import { useState } from "react";
 import { Check, Edit3, X } from "lucide-react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { getDisplayName } from "@/lib/display-name-utils";
-import { updateJobDisplayName } from "@/features/recordings/data/api";
 
-interface EditableDisplayNameProps {
-  job?: {
-    id: string;
-    displayname?: string;
-    display_name?: string;
-    file_name?: string;
-    filename?: string;
-    file_path?: string;
-  };
-  displayName?: string;
-  onSave?: (displayName: string) => void | Promise<void>;
+export interface EditableDisplayNameProps {
+  displayName: string;
+  onSave: (displayName: string) => void | Promise<void>;
   className?: string;
   inputClassName?: string;
   showEditIcon?: boolean;
 }
 
 export function EditableDisplayName({
-  job,
-  displayName: controlledDisplayName,
+  displayName,
   onSave,
   className = "",
   inputClassName = "",
@@ -33,49 +20,39 @@ export function EditableDisplayName({
 }: EditableDisplayNameProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editValue, setEditValue] = useState("");
-  const queryClient = useQueryClient();
-
-  const displayName = controlledDisplayName ?? (job ? getDisplayName(job) : "");
-
-  const updateJobMutation = useMutation({
-    mutationFn: async (newDisplayName: string) => {
-      if (!job) {
-        throw new Error("Missing job");
-      }
-      return await updateJobDisplayName(job.id, newDisplayName);
-    },
-    onSuccess: () => {
-      // Invalidate jobs queries to refresh the data
-      queryClient.invalidateQueries({ queryKey: ["jobs"] });
-      if (job) {
-        queryClient.invalidateQueries({ queryKey: ["job", job.id] });
-      }
-      toast.success("Job name updated successfully");
-      setIsEditing(false);
-    },
-    onError: () => {
-      toast.error("Failed to update job name");
-    },
-  });
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   const handleStartEdit = () => {
     setEditValue(displayName);
+    setSaveFailed(false);
     setIsEditing(true);
   };
 
   const handleSave = () => {
-    if (editValue.trim() && editValue !== displayName) {
-      if (onSave) {
-        void Promise.resolve(onSave(editValue.trim())).then(() => setIsEditing(false));
-      } else {
-        updateJobMutation.mutate(editValue.trim());
-      }
+    if (isSaving) return;
+    const nextValue = editValue.trim();
+    if (nextValue && nextValue !== displayName) {
+      setIsSaving(true);
+      setSaveFailed(false);
+      Promise.resolve().then(() => onSave(nextValue)).then(
+        () => {
+          setIsSaving(false);
+          setIsEditing(false);
+        },
+        () => {
+          // The caller owns error reporting. Retain the draft for retry.
+          setIsSaving(false);
+          setSaveFailed(true);
+        },
+      );
     } else {
       setIsEditing(false);
     }
   };
 
   const handleCancel = () => {
+    if (isSaving) return;
     setEditValue("");
     setIsEditing(false);
   };
@@ -92,6 +69,9 @@ export function EditableDisplayName({
     return (
       <div className={`flex items-center gap-2 ${className}`}>
         <Input
+          aria-label="Display name"
+          aria-invalid={saveFailed}
+          disabled={isSaving}
           value={editValue}
           onChange={(e) => setEditValue(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -103,7 +83,8 @@ export function EditableDisplayName({
           size="sm"
           variant="ghost"
           onClick={handleSave}
-          disabled={updateJobMutation.isPending}
+          aria-label="Save name"
+          disabled={isSaving}
           className="h-8 w-8 p-0"
         >
           <Check className="h-4 w-4" />
@@ -112,7 +93,8 @@ export function EditableDisplayName({
           size="sm"
           variant="ghost"
           onClick={handleCancel}
-          disabled={updateJobMutation.isPending}
+          aria-label="Cancel name edit"
+          disabled={isSaving}
           className="h-8 w-8 p-0"
         >
           <X className="h-4 w-4" />
@@ -129,6 +111,7 @@ export function EditableDisplayName({
           size="sm"
           variant="ghost"
           onClick={handleStartEdit}
+          aria-label={`Edit name: ${displayName}`}
           className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
         >
           <Edit3 className="h-3 w-3" />

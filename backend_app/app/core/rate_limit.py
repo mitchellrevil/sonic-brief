@@ -5,6 +5,7 @@ from math import ceil
 from typing import Optional
 
 import redis.asyncio as redis
+from redis.exceptions import NoScriptError
 from fastapi import HTTPException, Request, Response
 from fastapi_limiter import FastAPILimiter
 from fastapi_limiter.depends import RateLimiter
@@ -52,7 +53,7 @@ async def rate_limit_callback(request: Request, response: Response, pexpire: int
     )
 
 
-async def init_rate_limiter(redis_url: Optional[str], *, prefix: str = "community-brief") -> None:
+async def init_rate_limiter(redis_url: Optional[str], *, prefix: str = "sonic-brief") -> None:
     if redis_url:
         redis_client = redis.from_url(redis_url, encoding="utf-8", decode_responses=True)
         backend = redis_client
@@ -74,13 +75,37 @@ async def close_rate_limiter() -> None:
         FastAPILimiter.redis = None
 
 
-def limiter(times: int, seconds: int) -> RateLimiter:
-    return RateLimiter(times=times, seconds=seconds)
+class RouteRateLimiter(RateLimiter):
+    """Keep limiter buckets independent of FastAPI's router representation."""
+
+    def __init__(self, *, bucket: str, times: int, seconds: int) -> None:
+        super().__init__(times=times, seconds=seconds)
+        self.bucket = bucket
+
+    async def __call__(self, request: Request, response: Response):
+        if FastAPILimiter.redis is None:
+            raise RuntimeError("Rate limiter must be initialized before serving requests")
+
+        identifier = self.identifier or FastAPILimiter.identifier
+        callback = self.callback or FastAPILimiter.http_callback
+        rate_key = await identifier(request)
+        # The identifier includes the client and request path. Named buckets
+        # separate stacked policies without inspecting private router objects.
+        key = f"{FastAPILimiter.prefix}:{request.method}:{self.bucket}:{rate_key}"
+        try:
+            pexpire = await self._check(key)
+        except NoScriptError:
+            FastAPILimiter.lua_sha = await FastAPILimiter.redis.script_load(
+                FastAPILimiter.lua_script
+            )
+            pexpire = await self._check(key)
+        if pexpire != 0:
+            return await callback(request, response, pexpire)
 
 
-login_limit = limiter(times=5, seconds=60)
-auth_mutation_limit = limiter(times=20, seconds=60)
-upload_limit = limiter(times=10, seconds=60)
-expensive_operation_limit = limiter(times=20, seconds=60)
-admin_mutation_limit = limiter(times=30, seconds=60)
-standard_rate_limit = limiter(times=100, seconds=60)
+login_limit = RouteRateLimiter(bucket="login", times=5, seconds=60)
+auth_mutation_limit = RouteRateLimiter(bucket="auth", times=20, seconds=60)
+upload_limit = RouteRateLimiter(bucket="upload", times=10, seconds=60)
+expensive_operation_limit = RouteRateLimiter(bucket="expensive", times=20, seconds=60)
+admin_mutation_limit = RouteRateLimiter(bucket="admin", times=30, seconds=60)
+standard_rate_limit = RouteRateLimiter(bucket="standard", times=100, seconds=60)

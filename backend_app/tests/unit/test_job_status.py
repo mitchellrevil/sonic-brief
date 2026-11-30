@@ -25,6 +25,7 @@ class TestJobStatusConstants:
         """Verify VALID_STATUSES contains all canonical backend statuses."""
         expected_statuses = {
             "uploaded",
+            "queued",
             "transcribing",
             "transcribed",
             "analysing",
@@ -205,3 +206,9 @@ class TestJobModelStatusValidation:
         for status in not_in_progress:
             job = Job(**{**job_data, "status": status})
             assert job.is_processing() is False, f"{status} should not be in-progress"
+
+
+def test_queued_filters_include_legacy_uploaded_jobs():
+    from app.models.job_status import LIST_STATUS_GROUPS
+    assert LIST_STATUS_GROUPS["queued"] == ("queued", "uploaded")
+    assert LIST_STATUS_GROUPS["uploaded"] == ("queued", "uploaded")

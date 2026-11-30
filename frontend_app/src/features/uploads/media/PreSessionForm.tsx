@@ -198,7 +198,7 @@ function PreSessionFormComponent({
           {promptPreviewOpen && (
             <div className="min-h-0 flex-1 overflow-y-auto">
               {viewMode === "form" ? (
-                <div className="space-y-6 pt-2 pr-2 pb-2">
+                <div className="space-y-6 pb-2 pr-2 pt-2">
                   {preSessionSections.map(
                     (section: any, sectionIndex: number) => (
                       <div
@@ -218,7 +218,7 @@ function PreSessionFormComponent({
                   )}
                 </div>
               ) : (
-                <div className="border-border/40 bg-card selection:bg-primary/20 max-h-[30vh] overflow-y-auto rounded-xl border p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap shadow-sm lg:h-full">
+                <div className="border-border/40 bg-card selection:bg-primary/20 max-h-[30vh] overflow-y-auto whitespace-pre-wrap rounded-xl border p-3 font-mono text-xs leading-relaxed shadow-sm lg:h-full">
                   {promptPreviewText || "No template content."}
                 </div>
               )}

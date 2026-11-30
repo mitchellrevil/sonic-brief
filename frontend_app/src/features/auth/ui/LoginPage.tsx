@@ -2,8 +2,8 @@ import { startTransition, useEffect, useMemo } from "react";
 import { useRouter } from "@tanstack/react-router";
 
 import { getRedirectPathFromSearch } from "../lib/navigation";
-import { useAuthSession } from "../hooks/useAuthSession";
 import { LoginForm } from "./LoginForm";
+import { useAuthSession } from "@/shared/session/hooks/useAuthSession";
 
 export function LoginPage() {
   const router = useRouter();

@@ -7,6 +7,8 @@ import json
 from datetime import UTC, datetime
 from typing import Dict, Any, Optional
 
+from azure.core.exceptions import AzureError
+
 from ...core.logging import get_logger
 from ...models.analytics_models import SystemHealthMetrics, SystemHealthResponse
 from ...repositories.system_health import SystemHealthRepository
@@ -192,8 +194,8 @@ class SystemHealthService:
         try:
             start_time = time.time()
             
-            results = await self.repository.probe_auth_container()
-            logger.debug("system_health_database_probe_completed", result_count=len(results))
+            await self.repository.probe_auth_container()
+            logger.debug("system_health_database_probe_completed")
             
             
             response_time = round((time.time() - start_time) * 1000, 2)
@@ -203,7 +205,7 @@ class SystemHealthService:
             # Return a structured result for tests while preserving cache
             return {"status": "healthy", "response_time_ms": response_time}
             
-        except SYSTEM_HEALTH_ERRORS as exc:
+        except (AzureError, *SYSTEM_HEALTH_ERRORS) as exc:
             logger.warning(
                 "system_health_database_probe_failed",
                 error=str(exc),

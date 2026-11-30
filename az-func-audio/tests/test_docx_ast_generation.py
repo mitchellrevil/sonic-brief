@@ -3,7 +3,8 @@ from typing import Any
 
 import pytest
 
-from services.storage_service import StorageService, StorageServiceError
+from analysis.document_exports import AnalysisDocumentExports
+from blob_files import BlobFiles, StorageServiceError
 
 
 class DummyConfig:
@@ -59,9 +60,9 @@ def test_generate_docx_with_markdown_ast():
     )
 
     mock_blob_service = MockBlobServiceClient()
-    svc = StorageService(config=DummyConfig(), credential=None, blob_service_client=mock_blob_service)
+    svc = BlobFiles(config=DummyConfig(), credential=None, blob_service_client=mock_blob_service)
 
-    url = svc.generate_and_upload_docx(md, blob_url="docs/test.docx")
+    url = AnalysisDocumentExports(svc).generate_and_upload_docx(md, blob_url="docs/test.docx")
 
     assert url == "docs/test.docx"
     assert mock_blob_service.last_container_client is not None
