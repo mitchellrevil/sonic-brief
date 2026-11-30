@@ -72,3 +72,32 @@ class JobStatus:
     def is_in_progress(cls, status: str) -> bool:
         """Check if a status indicates active processing."""
         return status in cls.in_progress_states()
+
+    @classmethod
+    def eligible_for_processing(cls) -> Set[str]:
+        """Return statuses that may enter or resume the processing pipeline."""
+        return {
+            cls.QUEUED,
+            cls.UPLOADED,
+            cls.TRANSCRIBING,
+            cls.TRANSCRIBED,
+            cls.ANALYSING,
+        }
+
+
+class DocumentStatus:
+    """Canonical per-source document status constants within a job."""
+
+    PENDING = "pending"
+    UPLOADING = "uploading"
+    UPLOADED = "uploaded"
+    UPLOAD_FAILED = "upload_failed"
+    PROCESSING = "processing"
+    PROCESSED = "processed"
+    PROCESSING_FAILED = "processing_failed"
+    REMOVED = "removed"
+
+    @classmethod
+    def pending_extraction_states(cls) -> Set[str]:
+        """Return source statuses that still need text extraction or Speech polling."""
+        return {cls.UPLOADED, cls.PROCESSING}

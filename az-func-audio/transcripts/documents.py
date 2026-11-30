@@ -1,9 +1,9 @@
-import os
 import json
 import io
 from html import unescape
-import tempfile
 from typing import Any
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
 from config import AppConfig
 from core.logging import get_logger
 from blob_files import BlobFiles
@@ -19,8 +19,13 @@ try:
 except ImportError:
     docx2txt = None
 
+DOCX_PARSE_ERRORS = (*FILE_PROCESSING_ERRORS, BadZipFile, KeyError, ParseError)
 try:
     from docx import Document
+    from docx.opc.exceptions import PackageNotFoundError
+    from lxml.etree import XMLSyntaxError
+
+    DOCX_PARSE_ERRORS += (PackageNotFoundError, XMLSyntaxError)
 except ImportError:
     Document = None
 
@@ -299,52 +304,18 @@ Please convert to a text format (.txt, .srt, .vtt, .json) for analysis.
             raise
 
     def _extract_docx_text(self, file_content: bytes) -> str:
-        """Extract text from a DOCX file's bytes.
-
-        Strategy:
-        - Prefer in-memory parsing with python-docx (avoids temp files and Windows delete races).
-        - Fall back to docx2txt which requires a temporary file on disk.
-        - Ensure temp files are closed before attempting removal and log (but do not raise) if removal fails.
-        """
-        try:
-            # Primary: use python-docx in-memory (Document accepts a file-like object)
+        """Read Word text, falling back when package metadata cannot be parsed."""
+        if Document is not None:
             try:
-                if Document is None:
-                    raise RuntimeError("python-docx is not installed")
-                doc = Document(io.BytesIO(file_content))
-                text_parts = [p.text for p in doc.paragraphs if p.text.strip()]
-                return '\n'.join(text_parts)
-            except FILE_PROCESSING_ERRORS:
-                # Fallback: write bytes to a temporary file and use docx2txt
-                tmp_path = None
-                try:
-                    with tempfile.NamedTemporaryFile(suffix='.docx', delete=False) as tmp_file:
-                        tmp_file.write(file_content)
-                        tmp_file.flush()
-                        tmp_path = tmp_file.name
-                    # tmp_file closed here - safe to hand the path to docx2txt
-                    if docx2txt is None:
-                        raise RuntimeError("docx2txt is not installed")
-                    text = docx2txt.process(tmp_path)
-                    return text or ""
-                finally:
-                    if tmp_path:
-                        try:
-                            os.unlink(tmp_path)
-                        except FILE_PROCESSING_ERRORS as unlink_exc:
-                            # Don't fail the extraction just because temp removal failed
-                            self.logger.warning(
-                                "file_processing_docx_temp_remove_failed",
-                                tmp_path=tmp_path,
-                                error=str(unlink_exc),
-                                error_type=type(unlink_exc).__name__,
-                            )
-        except FILE_PROCESSING_ERRORS as e:
-            self.logger.error(
-                "file_processing_docx_extract_failed",
-                error=str(e),
-                error_type=type(e).__name__,
-                exc_info=True,
-            )
-            raise
+                document = Document(io.BytesIO(file_content))
+                return "\n".join(p.text for p in document.paragraphs if p.text.strip())
+            except DOCX_PARSE_ERRORS:
+                if docx2txt is None:
+                    raise FileProcessingError("Invalid or corrupt Word document") from None
 
+        if docx2txt is None:
+            raise FileProcessingError("Word document processing libraries are not installed")
+        try:
+            return docx2txt.process(io.BytesIO(file_content)) or ""
+        except DOCX_PARSE_ERRORS as exc:
+            raise FileProcessingError("Invalid or corrupt Word document") from exc

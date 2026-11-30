@@ -18,10 +18,10 @@ def test_phase3_end_to_end_integration(app_config, mock_credential):
     4. JobRecords returns analysis_provider field
     5. Function_app logic can extract and pass provider
     """
-    from worker_dependencies import get_analysis_model
+    from container import container
     from analysis.model_client import get_analysis_provider_registry
     from analysis.model_client import AnalysisModelClient
-    from jobs.job_records import JobRecords
+    from storage.job_store import JobStore
     from analysis.providers.responses import ResponsesProvider
     from analysis.providers.chat_completions import ChatCompletionsProvider
     
@@ -33,7 +33,8 @@ def test_phase3_end_to_end_integration(app_config, mock_credential):
     assert registry["chat_completions"] is ChatCompletionsProvider
     
     # 2. Verify AnalysisModelClient uses registry
-    service = get_analysis_model()
+    container.reset()
+    service = container.analysis_model
     assert hasattr(service, 'provider_registry')
     assert service.provider_registry == registry
     
@@ -84,7 +85,7 @@ def test_phase3_end_to_end_integration(app_config, mock_credential):
     }
     mock_container.query_items.return_value = [prompt_doc]
     
-    cosmos = JobRecords(config=app_config, credential=mock_credential, cosmos_client=mock_client)
+    cosmos = JobStore(config=app_config, credential=mock_credential, cosmos_client=mock_client)
     metadata = cosmos.get_prompt_metadata("test-prompt")
     assert metadata["analysis_provider"] == "chat_completions"
     
@@ -105,7 +106,7 @@ def test_phase3_end_to_end_integration(app_config, mock_credential):
 def test_phase3_backward_compatibility(app_config, mock_credential):
     """Verify Phase 3 maintains backward compatibility."""
     from analysis.model_client import AnalysisModelClient
-    from jobs.job_records import JobRecords
+    from storage.job_store import JobStore
     
     # Test that service works without provider_registry parameter (uses default)
     service = AnalysisModelClient(config=app_config, credential=mock_credential)
@@ -142,7 +143,7 @@ def test_phase3_backward_compatibility(app_config, mock_credential):
     }
     mock_container.query_items.return_value = [legacy_prompt]
     
-    cosmos = JobRecords(config=app_config, credential=mock_credential, cosmos_client=mock_client)
+    cosmos = JobStore(config=app_config, credential=mock_credential, cosmos_client=mock_client)
     metadata = cosmos.get_prompt_metadata("legacy-prompt")
     assert "analysis_provider" not in metadata  # Field not present
     
@@ -163,7 +164,7 @@ def test_blob_trigger_persists_provider_to_cosmos(app_config, mock_credential):
     Phase 3 objective: persist provider metadata for observability.
     """
     from unittest.mock import Mock, patch, ANY
-    from jobs.job_records import JobRecords
+    from storage.job_store import JobStore
     from analysis.model_client import AnalysisModelClient
     from blob_files import BlobFiles
     from core.job_status import JobStatus
@@ -196,7 +197,7 @@ def test_blob_trigger_persists_provider_to_cosmos(app_config, mock_credential):
     # Setup mock returns
     mock_container.read_item.return_value = job_doc
     
-    cosmos_service = JobRecords(config=app_config, credential=mock_credential, cosmos_client=mock_client)
+    cosmos_service = JobStore(config=app_config, credential=mock_credential, cosmos_client=mock_client)
     
     # Mock analysis service to return a result
     mock_analysis_provider = Mock()
@@ -259,7 +260,7 @@ def test_reprocess_persists_provider_to_attempts(app_config, mock_credential):
     Phase 3 objective: persist provider metadata for observability.
     """
     from unittest.mock import Mock
-    from jobs.job_records import JobRecords
+    from storage.job_store import JobStore
     from analysis.model_client import AnalysisModelClient
     from core.job_status import JobStatus
     
@@ -300,7 +301,7 @@ def test_reprocess_persists_provider_to_attempts(app_config, mock_credential):
     mock_container.read_item.return_value = existing_job
     mock_container.query_items.return_value = [new_prompt_doc]
     
-    cosmos_service = JobRecords(config=app_config, credential=mock_credential, cosmos_client=mock_client)
+    cosmos_service = JobStore(config=app_config, credential=mock_credential, cosmos_client=mock_client)
     
     # Simulate reprocess flow: extract provider from new prompt metadata
     provider_from_prompt = new_prompt_doc.get("analysis_provider")

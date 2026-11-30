@@ -15,20 +15,18 @@
     "OpenTelemetry": {
       "logLevel": {
         "default": "Warning",
-        "Function.blob_trigger": "None",
-        "Function.ProcessAcceptedRecording": "None",
-        "Function.WorkerReadiness": "None",
-        "Function.ImportFeatureActivity": "None",
-        "Function.ReprocessAnalysisQueue": "None",
-        "Function.AnalyseUploadedFilesV1": "None",
-        "Function.WaitForFileTextV1": "None",
-        "Function.ListPendingFiles": "None",
-        "Function.PrepareFileText": "None",
-        "Function.CollectFileEvidence": "None",
-        "Function.SummariseFileEvidence": "None",
-        "Function.PublishFileAnalysis": "None",
-        "Function.RecordFileWorkflowFailure": "None",
-        "Function.RecordFileInterruption": "None"
+        "Function.StartJobProcessing": "None",
+        "Function.StartJobReanalysis": "None",
+        "Function.HealthReady": "None",
+        "Function.ImportUsageMetrics": "None",
+        "Function.RunJobPipeline": "None",
+        "Function.PollSourceExtraction": "None",
+        "Function.ExtractSourceText": "None",
+        "Function.BuildJobEvidence": "None",
+        "Function.CondenseEvidence": "None",
+        "Function.GenerateJobBrief": "None",
+        "Function.FinalizeReanalysis": "None",
+        "Function.RecordPipelineFailure": "None"
       }
     }
   },

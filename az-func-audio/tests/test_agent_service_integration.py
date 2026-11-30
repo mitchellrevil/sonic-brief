@@ -1,9 +1,19 @@
+"""Tests verifying enhanced templates route to the structured review agent workflow."""
+
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from analysis.write_analysis import write_analysis
-from jobs.rerun_analysis import AnalysisRerun
+from core.contracts import (
+    BriefOutcomeStatus,
+    BriefRequest,
+    PipelineMode,
+    ReanalysisOptions,
+)
+from services.brief_generator import BriefGenerator
+from storage.artifact_store import ArtifactStore
 
 
 @pytest.mark.asyncio
@@ -26,7 +36,13 @@ async def test_blob_analysis_routes_enhanced_prompt_to_agent(monkeypatch, app_co
         },
         config=app_config,
         model_client=analysis_service,
-        settings=dict(analysis_model=None, analysis_reasoning=None, analysis_verbosity=None, analysis_provider=None, provider_parameters=None),
+        settings=dict(
+            analysis_model=None,
+            analysis_reasoning=None,
+            analysis_verbosity=None,
+            analysis_provider=None,
+            provider_parameters=None,
+        ),
         session_data={"chair": "A"},
     )
 
@@ -45,34 +61,42 @@ async def test_blob_analysis_uses_legacy_service_for_normal_prompt(app_config):
         template={"analysis_reasoning": "medium"},
         config=app_config,
         model_client=analysis_service,
-        settings=dict(analysis_model=None, analysis_reasoning=None, analysis_verbosity=None, analysis_provider=None, provider_parameters=None),
+        settings=dict(
+            analysis_model=None,
+            analysis_reasoning=None,
+            analysis_verbosity=None,
+            analysis_provider=None,
+            provider_parameters=None,
+        ),
     )
 
     assert result == "# Legacy"
     analysis_service.analyze_conversation.assert_called_once()
 
 
-def test_reprocess_routes_enhanced_prompt_to_agent(monkeypatch, app_config):
+@pytest.mark.asyncio
+async def test_reprocess_routes_enhanced_prompt_to_agent(monkeypatch, app_config):
     monkeypatch.setattr(
         "analysis.write_analysis.run_meeting_template_workflow",
         AsyncMock(return_value=Mock(analysis_text="# Agent reprocess", revision_count=0)),
     )
 
-    cosmos = Mock()
-    cosmos.get_job_by_id.return_value = {
+    store = Mock()
+    store.now = lambda: datetime.now(UTC)
+    store.get_job_by_id.return_value = {
         "id": "job-1",
         "text_content": "Transcript",
         "prompt_category_id": "cat-1",
         "prompt_subcategory_id": "prompt-1",
         "file_path": "recordings/input.txt",
     }
-    cosmos.get_prompts.return_value = "# Template"
-    cosmos.get_prompt_metadata.return_value = {
+    store.get_prompts.return_value = "# Template"
+    store.get_prompt_metadata.return_value = {
         "analysis_reasoning": "high",
         "analysis_workflow": "structured_review",
         "prompts": {"default": "# Template"},
     }
-    cosmos.get_inference_catalog.return_value = {
+    store.get_inference_catalog.return_value = {
         "version": "test",
         "default_model": "default",
         "models": [
@@ -84,43 +108,52 @@ def test_reprocess_routes_enhanced_prompt_to_agent(monkeypatch, app_config):
             }
         ],
     }
-    cosmos.commit_reprocess_result.return_value = ({"id": "job-1"}, 1)
+    store.commit_reanalysis_result.return_value = ({"id": "job-1"}, 1)
 
-    storage = Mock()
-    storage.upload_text.return_value = "https://storage/analysis.md"
+    blobs = Mock()
+    blobs.upload_text.return_value = "https://storage/analysis.md"
     analysis_service = Mock()
     analysis_service.analyze_conversation.return_value = {"analysis_text": "# Legacy"}
 
-    monkeypatch.setattr("jobs.job_records.JobRecords", Mock(return_value=cosmos))
-    service = AnalysisRerun(
-        config_factory=lambda: app_config,
-        storage_service_factory=lambda: storage,
-        analysis_service_factory=lambda: analysis_service,
+    service = BriefGenerator(
+        job_store=store,
+        artifact_store=ArtifactStore(app_config, blobs, store),
+        config=app_config,
+        model_client=analysis_service,
     )
 
-    response = service.reprocess({"job_id": "job-1"}, correlation_id="corr-1")
+    outcome = await service.generate_and_publish(
+        BriefRequest(
+            mode=PipelineMode.REANALYSIS,
+            job_id="job-1",
+            generation="op-1",
+            reanalysis=ReanalysisOptions(operation_id="op-1", correlation_id="corr-1"),
+        )
+    )
 
-    assert response.status_code == 200
+    assert outcome.status == BriefOutcomeStatus.COMPLETED
     analysis_service.analyze_conversation.assert_not_called()
-    storage.upload_text.assert_called_once()
-    assert storage.upload_text.call_args.args[2] == "# Agent reprocess"
+    blobs.upload_text.assert_called_once()
+    assert blobs.upload_text.call_args.args[2] == "# Agent reprocess"
 
 
-def test_reprocess_uses_legacy_service_for_normal_prompt(monkeypatch, app_config):
-    cosmos = Mock()
-    cosmos.get_job_by_id.return_value = {
+@pytest.mark.asyncio
+async def test_reprocess_uses_legacy_service_for_normal_prompt(app_config):
+    store = Mock()
+    store.now = lambda: datetime.now(UTC)
+    store.get_job_by_id.return_value = {
         "id": "job-1",
         "text_content": "Transcript",
         "prompt_category_id": "cat-1",
         "prompt_subcategory_id": "prompt-1",
         "file_path": "recordings/input.txt",
     }
-    cosmos.get_prompts.return_value = "# Template"
-    cosmos.get_prompt_metadata.return_value = {
+    store.get_prompts.return_value = "# Template"
+    store.get_prompt_metadata.return_value = {
         "analysis_reasoning": "medium",
         "prompts": {"default": "# Template"},
     }
-    cosmos.get_inference_catalog.return_value = {
+    store.get_inference_catalog.return_value = {
         "version": "test",
         "default_model": "default",
         "models": [
@@ -132,22 +165,29 @@ def test_reprocess_uses_legacy_service_for_normal_prompt(monkeypatch, app_config
             }
         ],
     }
-    cosmos.commit_reprocess_result.return_value = ({"id": "job-1"}, 1)
+    store.commit_reanalysis_result.return_value = ({"id": "job-1"}, 1)
 
-    storage = Mock()
-    storage.upload_text.return_value = "https://storage/analysis.md"
+    blobs = Mock()
+    blobs.upload_text.return_value = "https://storage/analysis.md"
     analysis_service = Mock()
     analysis_service.analyze_conversation.return_value = {"analysis_text": "# Legacy"}
 
-    monkeypatch.setattr("jobs.job_records.JobRecords", Mock(return_value=cosmos))
-    service = AnalysisRerun(
-        config_factory=lambda: app_config,
-        storage_service_factory=lambda: storage,
-        analysis_service_factory=lambda: analysis_service,
+    service = BriefGenerator(
+        job_store=store,
+        artifact_store=ArtifactStore(app_config, blobs, store),
+        config=app_config,
+        model_client=analysis_service,
     )
 
-    response = service.reprocess({"job_id": "job-1"}, correlation_id="corr-1")
+    outcome = await service.generate_and_publish(
+        BriefRequest(
+            mode=PipelineMode.REANALYSIS,
+            job_id="job-1",
+            generation="op-1",
+            reanalysis=ReanalysisOptions(operation_id="op-1", correlation_id="corr-1"),
+        )
+    )
 
-    assert response.status_code == 200
+    assert outcome.status == BriefOutcomeStatus.COMPLETED
     analysis_service.analyze_conversation.assert_called_once()
-    assert storage.upload_text.call_args.args[2] == "# Legacy"
+    assert blobs.upload_text.call_args.args[2] == "# Legacy"

@@ -59,7 +59,7 @@ async def draft(service, names=("a.txt", "b.txt")):
 async def confirm_source(service, job_id, document_id, filename, *, retry=False):
     @asynccontextmanager
     async def validated_file():
-        yield filename, 5
+        yield filename, 5, {}
 
     return await service.complete_upload(
         job_id, document_id, {"id": "owner"}, filename,
@@ -68,7 +68,7 @@ async def confirm_source(service, job_id, document_id, filename, *, retry=False)
 
 
 @pytest.mark.asyncio
-async def test_direct_completion_attaches_large_wav_to_the_same_draft(service):
+async def test_single_and_mixed_uploads_queue_the_same_wav_duration(service):
     job = await draft(service, ("notes.txt", "recording.wav"))
     storage = service.jobs.storage
     storage.is_expected_direct_upload_blob = MagicMock(return_value=True)
@@ -110,6 +110,10 @@ async def test_direct_completion_attaches_large_wav_to_the_same_draft(service):
         saved = service.document(result, document["id"])
         assert saved["status"] == "uploaded"
         assert saved["file_size_bytes"] == size
+        if name.endswith(".wav"):
+            assert saved["audio_duration_minutes"] == pytest.approx(31 * 1024**2 / (2 * 16000 * 60))
+        else:
+            assert "audio_duration_minutes" not in saved
         assert saved["file_path"] != blob_url
         assert result["id"] == job["id"]
         assert result["document_draft"] is True
@@ -121,6 +125,57 @@ async def test_direct_completion_attaches_large_wav_to_the_same_draft(service):
 
     assert storage.upload_file.await_count == 2
     service.jobs.command_publisher.publish.assert_not_awaited()
+
+    mixed = await service.start(job["id"], user)
+    mixed_wav = mixed["documents"][1]
+    async def store_source(path, filename, *, stable_blob_name):
+        return f"https://example.invalid/validated/{stable_blob_name}"
+
+    storage.upload_file.side_effect = store_source
+    single_jobs = JobService(storage, Repository(), command_publisher=AsyncMock())
+    single_workflow = UploadWorkflowService(
+        storage_service=storage, job_service=single_jobs,
+        analytics_service=AsyncMock(), prompt_catalog=AsyncMock(),
+        upload_semaphore=asyncio.Semaphore(1),
+    )
+    await single_workflow.complete_direct_upload(
+        blob_url="https://example.invalid/staging/recording.wav", filename="recording.wav", current_user=user,
+    )
+    single_wav = single_jobs.repository.saved["documents"][0]
+    assert single_wav["file_size_bytes"] == mixed_wav["file_size_bytes"]
+    assert single_wav["audio_duration_minutes"] == mixed_wav["audio_duration_minutes"]
+    single_jobs.command_publisher.publish.assert_awaited_once()
+
+
+
+@pytest.mark.parametrize("duration_hint", [None, 90.0])
+@pytest.mark.asyncio
+async def test_attachment_keeps_browser_duration_if_media_probe_cannot_measure_it(service, duration_hint):
+    job = await draft(service, ("call.webm",))
+    storage = service.jobs.storage
+    storage.is_expected_direct_upload_blob = MagicMock(return_value=True)
+    payload = b"\x1a\x45\xdf\xa3" + bytes(124)
+    storage.get_blob_size_and_etag.return_value = (len(payload), "etag")
+
+    async def stream_blob(blob_url, *, etag):
+        yield payload
+
+    storage.stream_blob_content = stream_blob
+    workflow = UploadWorkflowService(
+        storage_service=storage, job_service=service.jobs, analytics_service=AsyncMock(),
+        prompt_catalog=AsyncMock(), upload_semaphore=asyncio.Semaphore(1),
+    )
+    doc = job["documents"][0]
+    result = await workflow.complete_direct_upload(
+        blob_url="https://example.invalid/staging/call.webm", filename="call.webm",
+        current_user={"id": "owner"}, attachment=UploadAttachmentTarget(
+            job_id=job["id"], document_id=doc["id"], filename="call.webm",
+            audio_duration_seconds=duration_hint,
+        ),
+    )
+    source = result["documents"][0]
+    assert source["status"] == "uploaded"
+    assert source.get("audio_duration_minutes") == (1.5 if duration_hint else None)
 
 
 @pytest.mark.asyncio

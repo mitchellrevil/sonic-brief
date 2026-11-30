@@ -118,7 +118,7 @@ class DocumentJobService:
         user,
         name: str,
         source_blob_url: str,
-        validated_file: AbstractAsyncContextManager[tuple[str, int]],
+        validated_file: AbstractAsyncContextManager[tuple[str, int, dict[str, float]]],
         *,
         retry: bool = False,
     ):
@@ -170,7 +170,7 @@ class DocumentJobService:
                 raise ValidationError(
                     "Invalid file: select the same supported document."
                 )
-            async with validated_file as (path, file_size):
+            async with validated_file as (path, file_size, duration_metadata):
                 blob_url = await self.jobs.storage.upload_file(
                     path, name, stable_blob_name=f"{job_id}/{document_id}/{token}/{name}",
                 )
@@ -178,6 +178,7 @@ class DocumentJobService:
                 status="uploaded",
                 file_path=blob_url,
                 file_size_bytes=file_size,
+                **duration_metadata,
                 upload_completion_id=completion_id,
                 failure=None,
             )

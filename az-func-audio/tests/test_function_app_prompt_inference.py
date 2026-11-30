@@ -257,7 +257,7 @@ class TestProviderSelectionIntegration:
     ):
         """Test that blob trigger extracts analysis_provider from prompt metadata and passes to service"""
         from analysis.model_client import AnalysisModelClient
-        from jobs.job_records import JobRecords
+        from storage.job_store import JobStore
 
         # Mock Cosmos to return prompt with analysis_provider
         mock_cosmos_container = Mock()
@@ -272,7 +272,7 @@ class TestProviderSelectionIntegration:
         }
         mock_cosmos_container.query_items.return_value = [prompt_metadata]
 
-        cosmos_service = JobRecords(
+        cosmos_service = JobStore(
             config=app_config,
             credential=mock_credential,
             cosmos_client=mock_cosmos_client,
@@ -313,7 +313,7 @@ class TestProviderSelectionIntegration:
     ):
         """Test that reprocess endpoint extracts and uses provider from prompt metadata"""
         from analysis.model_client import AnalysisModelClient
-        from jobs.job_records import JobRecords
+        from storage.job_store import JobStore
 
         # Mock Cosmos to return prompt with analysis_provider
         mock_cosmos_container = Mock()
@@ -328,7 +328,7 @@ class TestProviderSelectionIntegration:
         }
         mock_cosmos_container.query_items.return_value = [prompt_metadata]
 
-        cosmos_service = JobRecords(
+        cosmos_service = JobStore(
             config=app_config,
             credential=mock_credential,
             cosmos_client=mock_cosmos_client,
@@ -369,7 +369,7 @@ class TestProviderSelectionIntegration:
     ):
         """Test that function_app handles prompts without analysis_provider field"""
         from analysis.model_client import AnalysisModelClient
-        from jobs.job_records import JobRecords
+        from storage.job_store import JobStore
 
         # Mock Cosmos to return prompt WITHOUT analysis_provider (backward compatibility)
         mock_cosmos_container = Mock()
@@ -384,7 +384,7 @@ class TestProviderSelectionIntegration:
         }
         mock_cosmos_container.query_items.return_value = [prompt_metadata]
 
-        cosmos_service = JobRecords(
+        cosmos_service = JobStore(
             config=app_config,
             credential=mock_credential,
             cosmos_client=mock_cosmos_client,

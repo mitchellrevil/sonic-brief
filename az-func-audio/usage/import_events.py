@@ -26,7 +26,7 @@ from usage.daily_summaries import (
     london_day,
     merge_daily_summary,
 )
-from jobs.job_records import JobRecords
+from storage.job_store import JobStore
 
 
 MAX_QUERY_COUNT = 15
@@ -290,7 +290,7 @@ def import_activity():
     config = AppConfig()
     with DefaultAzureCredential() as credential:
         with LogsQueryClient(credential) as queries:
-            cosmos = JobRecords(config)
+            cosmos = JobStore(config)
             # The synchronous Cosmos SDK exposes a context manager, not close().
             with cosmos.client:
                 UsageImporter(

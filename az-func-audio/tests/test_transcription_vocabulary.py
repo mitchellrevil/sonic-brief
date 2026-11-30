@@ -27,14 +27,15 @@ def test_oversized_persisted_hint_is_rejected():
 
 
 def test_processing_passes_template_and_saved_session_hints_to_transcription():
+    from core.contracts import SourceOutcome
     from test_file_text_preparation import fixture
 
-    job, processor, command = fixture()
+    job, processor, _, request = fixture()
     job.update(prompt_subcategory_id="template", pre_session_form_data={"attendees": "Jane Smith,ehcp"})
     job["documents"][0]["audio_duration_minutes"] = 5
-    processor.cosmos.get_prompt_metadata.return_value = {"transcription_phrases": ["EHCP"], "preSessionTalkingPoints": FORM}
+    processor.job_store.get_prompt_metadata.return_value = {"transcription_phrases": ["EHCP"], "preSessionTalkingPoints": FORM}
     processor.speech.submit_transcription_job.return_value = "batch-id"
-    assert processor.prepare_file_text(command) == "waiting"
+    assert processor.extract_step(request).status == SourceOutcome.WAITING
     processor.speech.submit_transcription_job.assert_called_once_with(
         job["documents"][0]["file_path"], file_size_bytes=None, audio_duration_minutes=5,
         phrase_hints=["EHCP", "Jane Smith"],

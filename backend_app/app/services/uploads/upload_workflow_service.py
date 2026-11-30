@@ -189,6 +189,7 @@ class UploadWorkflowService:
                 blob_url,
                 self._validated_direct_file(
                     blob_url, safe_filename, user_id, upload_limit_mb(safe_filename) * 1024 * 1024,
+                    duration_hint=attachment.audio_duration_seconds,
                 ),
                 retry=attachment.retry,
             )
@@ -217,7 +218,8 @@ class UploadWorkflowService:
 
         async with self._validated_direct_file(
             blob_url, safe_filename, user_id, MAX_FILE_SIZE_BYTES,
-        ) as (tmp_path, total_bytes):
+        ) as (tmp_path, total_bytes, duration_metadata):
+            metadata.update(duration_metadata)
             metadata["upload_method"] = "direct"
             metadata["file_size_bytes"] = total_bytes
             created_job = await self.job_service.upload_and_create_direct_submission(
@@ -239,7 +241,7 @@ class UploadWorkflowService:
         return created_job
 
     @asynccontextmanager
-    async def _validated_direct_file(self, blob_url, filename, user_id, limit_bytes):
+    async def _validated_direct_file(self, blob_url, filename, user_id, limit_bytes, *, duration_hint=None):
         def enforce_size(size):
             if size > limit_bytes:
                 raise ApplicationError(
@@ -273,7 +275,8 @@ class UploadWorkflowService:
                     )
                 self._validate_saved_upload(tmp_path=tmp_path, limit_bytes=limit_bytes)
                 # Persist these validated bytes under a server-owned location.
-                yield tmp_path, total_bytes
+                duration = await asyncio.to_thread(self._audio_duration_metadata, filename, tmp_path, duration_hint)
+                yield tmp_path, total_bytes, duration
             finally:
                 if tmp_dir is not None:
                     self._cleanup_temp_upload(tmp_path, tmp_dir)
@@ -434,7 +437,7 @@ class UploadWorkflowService:
                 )
                 metadata["pre_session_form_data"] = pre_session_form_data
 
-        self._add_audio_duration_metadata(filename=filename, tmp_path=tmp_path, metadata=metadata)
+        metadata.update(self._audio_duration_metadata(filename, tmp_path))
         consent_metadata = build_recording_consent_metadata(recording_consent, current_user)
         if consent_metadata:
             metadata["recording_consent"] = consent_metadata
@@ -478,21 +481,14 @@ class UploadWorkflowService:
             )
             raise ValidationError(message, field="filename")
 
-    def _add_audio_duration_metadata(self, *, filename: str, tmp_path: str, metadata: Dict[str, Any]) -> None:
-        file_ext = FileUtils.get_extension(filename)
-        if file_ext.lower() not in FileUtils.AUDIO_EXTENSIONS:
-            return
-
-        audio_secs = FileUtils.get_audio_duration(tmp_path)
-        if audio_secs is None:
-            return
-
-        metadata["audio_duration_seconds"] = float(audio_secs)
-        metadata["audio_duration_minutes"] = float(audio_secs) / 60.0
-        logger.info(
-            "upload_audio_duration_extracted",
-            audio_duration_minutes=metadata["audio_duration_minutes"],
-        )
+    @staticmethod
+    def _audio_duration_metadata(filename: str, tmp_path: str, duration_hint: float | None = None) -> dict[str, float]:
+        if FileUtils.get_extension(filename) not in FileUtils.AUDIO_EXTENSIONS:
+            return {}
+        seconds = FileUtils.get_audio_duration(tmp_path) or duration_hint
+        if seconds is None:
+            return {}
+        return {"audio_duration_seconds": seconds, "audio_duration_minutes": seconds / 60}
 
     def _schedule_job_created_tracking(
         self,

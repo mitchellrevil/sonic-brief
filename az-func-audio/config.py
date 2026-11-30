@@ -173,6 +173,14 @@ class AppConfig:
                 "AZURE_SPEECH_CANDIDATE_LOCALES"
             )
 
+            # Orchestration pipeline settings
+            self.pipeline_max_active_sources: int = max(
+                1, int(os.getenv("PIPELINE_MAX_ACTIVE_SOURCES", "2"))
+            )
+            self.pipeline_max_active_summaries: int = max(
+                1, int(os.getenv("PIPELINE_MAX_ACTIVE_SUMMARIES", "2"))
+            )
+
             _logger().debug("config.initialization_completed")
         except (RuntimeError, TypeError, ValueError) as e:
             _logger().error(

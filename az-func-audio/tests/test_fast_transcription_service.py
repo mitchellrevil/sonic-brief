@@ -147,24 +147,24 @@ class TestRouting:
 
 class TestServiceProvider:
     def test_passes_authenticated_storage_credential_to_transcription_service(self):
-        import worker_dependencies
+        import container as container_module
+        from container import WorkerContainer
 
         config = Mock()
         storage_service = Mock()
         storage_service.credential = Mock()
         transcription_service = Mock()
-        worker_dependencies.clear_client_cache()
 
-        with patch.object(worker_dependencies, "get_config", return_value=config), patch.object(
-            worker_dependencies,
-            "get_blob_files",
-            return_value=storage_service,
-        ), patch.object(
-            worker_dependencies,
+        di = WorkerContainer()
+        di._config = config
+        di._blob_files = storage_service
+
+        with patch.object(
+            container_module,
             "SpeechTranscription",
             return_value=transcription_service,
         ) as service_class:
-            result = worker_dependencies.get_speech()
+            result = di.speech
 
         assert result is transcription_service
         service_class.assert_called_once_with(
@@ -172,7 +172,6 @@ class TestServiceProvider:
             storage_service=storage_service,
             storage_credential=storage_service.credential,
         )
-        worker_dependencies.clear_client_cache()
 
 
 class TestSubmissionAndStatus:
@@ -565,10 +564,11 @@ class TestHelpers:
         assert "--- Speaker Unknown @ 00:00:00.400 ---\n  [00:00:00.400] Unattributed reply." in text
         assert text.count("--- Speaker 1 @") == 2
 
-    def test_processing_saves_complete_provider_result_beside_readable_transcript(self, service: SpeechTranscription):
+    def test_mixed_upload_routes_eligible_audio_to_fast_and_saves_provider_result(self, service: SpeechTranscription):
+        from core.contracts import SourceOutcome
         from test_file_text_preparation import fixture
 
-        job, processor, command = fixture()
+        job, processor, blobs, request = fixture()
         provider_result = {"phrases": [{
             "speaker": 1, "text": "Hello there.", "offsetMilliseconds": 1000,
             "durationMilliseconds": 1500,
@@ -577,10 +577,16 @@ class TestHelpers:
                 {"text": "there.", "offsetMilliseconds": 1700, "durationMilliseconds": 800},
             ],
         }], "durationMilliseconds": 3000}
-        service.submit_transcription_job = Mock(return_value={"fast_api": True, "result": provider_result})
+        audio = job["documents"][0]
+        audio.update(file_size_bytes=1024 * 1024, audio_duration_minutes=2)
+        job["documents"].append({"id": "notes", "file_name": "notes.txt", "status": "uploaded"})
+        service._submit_fast_transcription = Mock(return_value={"fast_api": True, "result": provider_result})
+        service._submit_batch_transcription = Mock()
         processor.speech = service
-        assert processor.prepare_file_text(command) == "processed"
-        raw, readable = processor.storage.upload_text.call_args_list
+        assert processor.extract_step(request).status == SourceOutcome.READY
+        service._submit_fast_transcription.assert_called_once_with(audio["file_path"])
+        service._submit_batch_transcription.assert_not_called()
+        raw, readable = blobs.upload_text.call_args_list
         assert json.loads(raw.kwargs["text_content"]) == provider_result
         assert raw.kwargs["blob_name"].endswith("_transcription.json")
         assert "[00:00:01.000] Hello there. [End: 00:00:02.500]" in readable.kwargs["text_content"]

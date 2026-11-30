@@ -1,21 +1,22 @@
-"""Queue admission to the Durable workflow."""
+"""Queue admission to the unified Durable pipeline."""
 
 import copy
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from jobs.job_records import JobRecords
-from jobs.process_upload import decode_processing_command, prepare_upload_run
-from triggers.processing import dispatch_upload
+from storage.job_store import JobStore, decode_upload_command
+from triggers.ingest import dispatch_upload
 
 
 def recording():
     return {
         "id": "recording",
         "type": "job",
+        "_etag": "etag-1",
         "status": "queued",
         "file_name": "call.wav",
         "file_path": "https://storage/recordings/call.wav",
@@ -23,21 +24,25 @@ def recording():
     }
 
 
-def records_for(job):
-    records = Mock()
-    records.parse_expiry = JobRecords.parse_expiry
-    records.get_job_by_id.side_effect = lambda _: copy.deepcopy(job)
-    records.replace_if_current.side_effect = (
-        lambda updated: job.update(updated) or updated
+def store_for(job):
+    store = JobStore.__new__(JobStore)
+    store.config = SimpleNamespace(
+        pipeline_max_active_sources=2,
+        pipeline_max_active_summaries=2,
     )
-    return records
+    store.now = lambda: datetime.now(UTC)
+    store.get_job_by_id = Mock(side_effect=lambda _: copy.deepcopy(job))
+    store.replace_if_current = Mock(
+        side_effect=lambda updated: job.update(updated) or copy.deepcopy(job)
+    )
+    return store
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("with_manifest", [False, True])
 async def test_all_uploads_start_the_same_instance_on_redelivery(with_manifest):
     job = recording()
-    records = records_for(job)
+    store = store_for(job)
     command = {
         "schema_version": 1,
         "job_id": job["id"],
@@ -56,14 +61,23 @@ async def test_all_uploads_start_the_same_instance_on_redelivery(with_manifest):
     client = AsyncMock()
     client.get_status.side_effect = [None, Mock()]
     for _ in range(2):
-        await dispatch_upload(json.dumps(command).encode(), client, records)
+        await dispatch_upload(json.dumps(command).encode(), client, store)
+
     generation = job["processing_generation"]
+    expected_sources = ["one", "two"] if with_manifest else ["recording"]
     client.start_new.assert_awaited_once_with(
-        "AnalyseUploadedFilesV1",
+        "RunJobPipeline",
         f"recording-{generation}",
-        {"job_id": "recording", "generation": generation},
+        {
+            "mode": "initial",
+            "job_id": "recording",
+            "generation": generation,
+            "pending_source_ids": expected_sources,
+            "max_active_sources": 2,
+            "max_active_summaries": 2,
+        },
     )
-    assert records.replace_if_current.call_count == int(not with_manifest)
+    assert store.replace_if_current.call_count == int(not with_manifest)
     if not with_manifest:
         assert job["documents"][0]["file_path"] == job["file_path"]
         assert job["documents"][0]["source_id"] == "D1"
@@ -84,9 +98,9 @@ async def test_all_uploads_start_the_same_instance_on_redelivery(with_manifest):
     ],
 )
 def test_ineligible_or_superseded_delivery_does_no_work(changes):
-    records = records_for({**recording(), **changes})
-    assert prepare_upload_run(records, {"job_id": "recording"}) is None
-    records.replace_if_current.assert_not_called()
+    store = store_for({**recording(), **changes})
+    assert store.prepare_upload_run({"job_id": "recording"}) is None
+    store.replace_if_current.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -94,7 +108,7 @@ def test_ineligible_or_superseded_delivery_does_no_work(changes):
 )
 def test_invalid_command_is_rejected(body):
     with pytest.raises(ValueError):
-        decode_processing_command(json.dumps(body))
+        decode_upload_command(json.dumps(body))
 
 
 @pytest.mark.parametrize(
@@ -110,7 +124,7 @@ def test_interrupted_recording_reuses_checkpoint_or_explains_uncertain_submissio
     checkpoint, field, expected
 ):
     job = dict(recording(), status="transcribing", manual_retry_count=1, **checkpoint)
-    prepare_upload_run(records_for(job), {"job_id": job["id"]})
+    store_for(job).prepare_upload_run({"job_id": job["id"]})
     source = job["documents"][0]
     assert source[field] == expected
     assert source["processing_retry_count"] == 1
@@ -120,14 +134,14 @@ def test_interrupted_recording_reuses_checkpoint_or_explains_uncertain_submissio
 
 def test_conflicting_update_reloads_before_starting():
     job = recording()
-    records = records_for(job)
+    store = store_for(job)
 
     def replace(updated):
         job.update(deleted=True)
         return None
 
-    records.replace_if_current.side_effect = replace
-    assert prepare_upload_run(records, {"job_id": job["id"]}) is None
+    store.replace_if_current.side_effect = replace
+    assert store.prepare_upload_run({"job_id": job["id"]}) is None
 
 
 def test_function_registration_has_queue_and_no_blob_admission(monkeypatch):
@@ -145,12 +159,16 @@ def test_function_registration_has_queue_and_no_blob_admission(monkeypatch):
         for b in bindings
     )
 
+
 def test_legacy_lease_defers_migration_until_expiry():
     job = recording()
-    job["processing_claim"] = {"expires_at": (datetime.now(UTC) + timedelta(minutes=2)).isoformat()}
-    records = records_for(job)
+    job["processing_claim"] = {
+        "expires_at": (datetime.now(UTC) + timedelta(minutes=2)).isoformat()
+    }
+    store = store_for(job)
     command = {"job_id": job["id"]}
-    assert prepare_upload_run(records, command) is None
-    records.replace_if_current.assert_not_called()
+    assert store.prepare_upload_run(command) is None
+    store.replace_if_current.assert_not_called()
     job["processing_claim"]["expires_at"] = datetime.now(UTC).isoformat()
-    assert prepare_upload_run(records, command)["job_id"] == job["id"]
+    result = store.prepare_upload_run(command)
+    assert result is not None and result.job_id == job["id"]

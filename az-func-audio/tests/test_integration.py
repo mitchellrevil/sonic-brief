@@ -1,6 +1,6 @@
 """Paths used for analysis rerun artifacts."""
 
-from jobs.artifact_names import strip_container_path
+from storage.artifact_store import strip_container_path
 
 
 def test_strip_container_path_nested():

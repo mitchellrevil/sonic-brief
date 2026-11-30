@@ -11,7 +11,8 @@ from unittest.mock import Mock
 
 from azure.core import MatchConditions
 from azure.cosmos.exceptions import CosmosHttpResponseError, CosmosResourceNotFoundError
-from jobs.job_records import JobRecords, CosmosServiceError
+from core.errors import CosmosServiceError
+from storage.job_store import JobStore
 
 
 def test_cosmos_service_prefers_key_over_default_credential(monkeypatch, app_config, mock_cosmos_client):
@@ -23,9 +24,9 @@ def test_cosmos_service_prefers_key_over_default_credential(monkeypatch, app_con
         captured["credential"] = credential
         return mock_cosmos_client
 
-    monkeypatch.setattr("jobs.job_records.CosmosClient", fake_cosmos_client)
+    monkeypatch.setattr("storage.job_store.CosmosClient", fake_cosmos_client)
 
-    JobRecords(config=app_config)
+    JobStore(config=app_config)
 
     assert captured["url"] == app_config.cosmos_endpoint
     assert captured["credential"] == "test-cosmos-key"

@@ -31,6 +31,7 @@ class UploadAttachmentTarget(BaseModel):
     document_id: str = Field(..., min_length=1, max_length=128)
     filename: str = Field(..., min_length=1, max_length=512)
     retry: bool = False
+    audio_duration_seconds: float | None = Field(None, gt=0, allow_inf_nan=False)
 
 
 class AttachmentUploadCompleteRequest(BaseModel):

@@ -116,14 +116,15 @@ def test_only_unlabeled_speakers_are_enriched_even_when_the_model_returns_other_
 
 def test_unattributed_captions_persist_an_explanation_without_inventing_speakers():
     analysis_service = Mock()
+    from core.contracts import SourceOutcome
     from test_file_text_preparation import fixture
 
-    job, processor, command = fixture("vtt")
+    job, processor, _, request = fixture("vtt")
     processor.get_analysis_model = lambda: analysis_service
     processor.config.speaker_identification_model = "test"
     job["prompt_subcategory_id"] = "captions"
-    processor.cosmos.get_prompt_metadata.return_value = {"speaker_identification_enabled": True}
-    processor.document_text_extractor.process_file.return_value = "Hello everyone.\nWelcome to the review."
-    assert processor.prepare_file_text(command) == "processed"
+    processor.job_store.get_prompt_metadata.return_value = {"speaker_identification_enabled": True}
+    processor.document_extractor.process_file.return_value = "Hello everyone.\nWelcome to the review."
+    assert processor.extract_step(request).status == SourceOutcome.READY
     assert job["documents"][0]["speaker_identification"] == {"applied": False, "reason": "no_speaker_headers"}
     analysis_service._get_provider.assert_not_called()

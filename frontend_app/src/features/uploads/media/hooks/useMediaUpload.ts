@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { useAttachmentUpload } from "../../attachments/useAttachmentUpload";
 import { getFileType, sanitizeFilename } from "../mediaFiles";
+import { getUploadDurationSeconds } from "../../audio-duration";
 import { useUploadTemplate } from "./useUploadTemplate";
 import type { AudioFfmpegMetadata } from "@/lib/ffmpegConvert";
 import type { useTemplates } from "@/shared/data/templates";
@@ -20,7 +21,6 @@ import {
   useRefreshRecordings,
 } from "@/features/recordings";
 import { useIsMobile } from "@/hooks/useMobile";
-import { validateAndGetAudioMetadata } from "@/lib/file-utils";
 import { isOnlineSync } from "@/lib/online-status";
 import { mediaUploadSchema } from "@/shared/schema/audio-upload.schema";
 
@@ -607,15 +607,10 @@ export function useMediaUpload(
         const wasConverted = ffmpegMetadataRef.current.convertedToWav === true;
         const convertedDurationSeconds =
           ffmpegMetadataRef.current.durationSeconds;
-        const meta = await validateAndGetAudioMetadata(processedFile);
-        const detectedDurationSeconds =
-          meta.isValid && typeof meta.duration === "number"
-            ? meta.duration
-            : undefined;
-        const durationSeconds =
-          typeof convertedDurationSeconds === "number"
-            ? convertedDurationSeconds
-            : detectedDurationSeconds;
+        const durationSeconds = await getUploadDurationSeconds(
+          processedFile,
+          convertedDurationSeconds,
+        );
 
         const settings: RecordingSettings = {
           source_mime_type: values.mediaFile?.type,

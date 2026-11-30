@@ -1,4 +1,4 @@
-"""Deployment contracts remain stable when bindings move into blueprints."""
+"""Deployment contracts verify the clean 11-function worker surface."""
 
 import json
 
@@ -16,32 +16,39 @@ def test_existing_binding_contracts_are_registered_once(monkeypatch):
         for function in functions
     }
     assert set(bindings) == {
-        "AnalyseUploadedFilesV1",
-        "WaitForFileTextV1",
-        "ListPendingFiles",
-        "PrepareFileText",
-        "RecordFileInterruption",
-        "CollectFileEvidence",
-        "SummariseFileEvidence",
-        "PublishFileAnalysis",
-        "RecordFileWorkflowFailure",
-        "WorkerReadiness",
-        "ImportFeatureActivity",
-        "ProcessAcceptedRecording",
-        "ReprocessAnalysisQueue",
+        # Orchestrations
+        "RunJobPipeline",
+        "PollSourceExtraction",
+        # Activities
+        "ExtractSourceText",
+        "BuildJobEvidence",
+        "CondenseEvidence",
+        "GenerateJobBrief",
+        "FinalizeReanalysis",
+        "RecordPipelineFailure",
+        # Queue entry points
+        "StartJobProcessing",
+        "StartJobReanalysis",
+        # Timer & HTTP
+        "ImportUsageMetrics",
+        "HealthReady",
     }
     for name, queue in (
-        ("ProcessAcceptedRecording", "recording-processing"),
-        ("ReprocessAnalysisQueue", "analysis-reprocess"),
+        ("StartJobProcessing", "recording-processing"),
+        ("StartJobReanalysis", "analysis-reprocess"),
     ):
         trigger = next(
             binding for binding in bindings[name] if binding["type"] == "queueTrigger"
         )
         assert trigger["queueName"] == queue
         assert trigger["connection"] == "audio"
+        assert any(
+            binding["type"] == "durableClient" for binding in bindings[name]
+        )
+
     timer = next(
         binding
-        for binding in bindings["ImportFeatureActivity"]
+        for binding in bindings["ImportUsageMetrics"]
         if binding["type"] == "timerTrigger"
     )
     assert timer["schedule"] == "0 */5 * * * *"

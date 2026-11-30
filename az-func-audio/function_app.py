@@ -18,17 +18,15 @@ def create_app() -> func.FunctionApp:
     setup_logging(level=resolve_log_level(), format_json=False)
     initialize_telemetry("sonic-worker")
 
-    # Initialise telemetry before importing the bindings and their dependencies.
-    from triggers import health, usage_import, processing, reanalysis
-
-    from jobs.file_workflow import blueprint as file_workflow
+    # Initialise telemetry before importing blueprints and their cloud dependencies.
+    from triggers import health, ingest, usage
+    from workflows import blueprint as pipeline_workflow
 
     app = func.FunctionApp()
-    app.register_functions(file_workflow)
+    app.register_functions(pipeline_workflow)
+    app.register_functions(ingest.blueprint)
     app.register_functions(health.blueprint)
-    app.register_functions(usage_import.blueprint)
-    app.register_functions(processing.blueprint)
-    app.register_functions(reanalysis.blueprint)
+    app.register_functions(usage.blueprint)
     return app
 
 

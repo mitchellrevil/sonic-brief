@@ -1,3 +1,4 @@
+import { getUploadDurationSeconds } from "../audio-duration";
 import type { AttachmentJob, AttachmentMetadata } from "./types";
 import { transferFileToBlob } from "@/features/recordings/data/renewable-blob-upload";
 import { httpClient } from "@/shared/api/client/httpClient";
@@ -49,7 +50,13 @@ export async function uploadAttachment(
       blob_url,
       // A cached backend requires a top-level filename for single-file submission.
       // Keeping it here prevents an older backend from starting a separate job.
-      attachment: { job_id: jobId, document_id: attachmentId, filename, retry },
+      attachment: {
+        job_id: jobId,
+        document_id: attachmentId,
+        filename,
+        retry,
+        audio_duration_seconds: await getUploadDurationSeconds(file),
+      },
     },
     { timeout: 540000 },
   );

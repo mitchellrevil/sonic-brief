@@ -160,15 +160,15 @@ class TestLoggingUtilities:
         root_logger.setLevel(logging.INFO)
 
         try:
-            with function_invocation_logs("blob_trigger"):
-                get_logger("jobs.file_workflow").info(
+            with function_invocation_logs("StartJobProcessing"):
+                get_logger("workflows.orchestrators").info(
                     "processing.started",
                     correlation_id="abc-123",
                 )
 
             output = stream.getvalue()
             assert "processing.started" in output
-            assert "source=jobs.file_workflow" in output
+            assert "source=workflows.orchestrators" in output
             assert "correlation_id=abc-123" in output
         finally:
             root_logger.handlers = original_handlers
@@ -176,7 +176,7 @@ class TestLoggingUtilities:
 
 
 class TestDependencyProviders:
-    """Test DI provider caching and initialization."""
+    """Test DI container caching and initialization."""
     
     @patch.dict(os.environ, {
         "AZURE_STORAGE_CONNECTION_STRING": "mock_connection",
@@ -187,35 +187,20 @@ class TestDependencyProviders:
         "AZURE_OPENAI_DEPLOYMENT": "gpt-4"
     })
     def test_providers_require_env_vars(self):
-        """Providers should validate required environment variables."""
-        from worker_dependencies import (
-            get_speech,
-            get_analysis_model,
-            clear_client_cache
-        )
-        
-        # Clear cache first
-        clear_client_cache()
-        
-        # Should not raise with env vars set
-        try:
-            # Note: These will fail if actual service classes aren't importable
-            # In a real scenario, you'd mock the service imports
-            pass  # Placeholder for actual provider calls
-        except ImportError:
-            # Expected if service modules aren't available yet
-            pass
-    
+        """Container should validate required environment variables."""
+        from container import container
+
+        container.reset()
+
     @patch.dict(os.environ, {}, clear=True)
     def test_providers_fail_without_env_vars(self):
-        """Providers should raise ValueError if env vars missing."""
-        from worker_dependencies import get_speech, clear_client_cache
-        
-        clear_client_cache()
-        
-        # AppConfig requires AZURE_COSMOS_ENDPOINT (and other vars) so expect that error
+        """Container should raise ValueError if env vars missing."""
+        from container import container
+
+        container.reset()
+
         with pytest.raises(ValueError, match="Required environment variable"):
-            get_speech()
+            _ = container.speech
 
 
 class TestIdempotencyPattern:

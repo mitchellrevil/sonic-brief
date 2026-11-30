@@ -1,10 +1,7 @@
 import io
-import os
-import tempfile
-import pytest
 from unittest.mock import Mock
 
-from transcripts.documents import DocumentTextExtractor
+import pytest
 
 
 @pytest.mark.unit
@@ -63,19 +60,33 @@ class TestFileProcessingServiceDocxExtraction:
         result = file_processing_service._extract_docx_text(b"fake-docx-bytes")
         assert result == "fallback text"
 
-    def test_extract_docx_text_handles_unlink_errors(self, monkeypatch, file_processing_service):
-        # Simulate python-docx failing, docx2txt succeeds, but os.unlink raises PermissionError
-        monkeypatch.setattr('transcripts.documents.Document', lambda _: (_ for _ in ()).throw(RuntimeError("simulated python-docx failure")))
-        monkeypatch.setattr('transcripts.documents.docx2txt', Mock(process=Mock(return_value="fallback text")))
+    def test_recovers_word_text_despite_missing_package_metadata(self, file_processing_service):
+        from docx import Document
+        from zipfile import ZipFile
 
-        def fake_unlink(path):
-            raise PermissionError("simulated unlink failure")
-        # Patch only in module namespace so we can simulate unlink raising
-        monkeypatch.setattr('transcripts.documents.os.unlink', fake_unlink)
+        original = io.BytesIO()
+        document = Document()
+        document.add_paragraph("Readable text despite missing metadata")
+        document.save(original)
 
-        result = file_processing_service._extract_docx_text(b"fake-docx-bytes")
-        assert result == "fallback text"
-        # Restore unlink for cleanliness (monkeypatch fixture handles it)
+        reduced_package = io.BytesIO()
+        with ZipFile(original) as source, ZipFile(reduced_package, "w") as reduced:
+            for name in source.namelist():
+                if name != "[Content_Types].xml":
+                    reduced.writestr(name, source.read(name))
+
+        assert file_processing_service._extract_docx_text(reduced_package.getvalue()) == (
+            "Readable text despite missing metadata"
+        )
+
+    def test_rejects_a_corrupt_word_package_with_a_specific_failure(self, file_processing_service):
+        from core.failure_reason import explain_failure
+        from transcripts.documents import FileProcessingError
+
+        with pytest.raises(FileProcessingError) as error:
+            file_processing_service._extract_docx_text(b"not an OOXML package")
+
+        assert explain_failure(error.value)["code"] == "invalid_source"
 
 
 @pytest.mark.unit

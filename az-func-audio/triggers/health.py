@@ -1,4 +1,4 @@
-"""Readiness identifies the release loaded by this worker process."""
+"""Readiness probe identifying the packaged release loaded by this worker."""
 
 import json
 import os
@@ -21,11 +21,11 @@ def _read_packaged_release() -> str:
 PACKAGED_RELEASE = _read_packaged_release()
 
 
-@blueprint.function_name(name="WorkerReadiness")
+@blueprint.function_name(name="HealthReady")
 @blueprint.route(
     route="health/ready", methods=["GET"], auth_level=func.AuthLevel.FUNCTION
 )
-def worker_readiness(req: func.HttpRequest) -> func.HttpResponse:
+def health_ready(req: func.HttpRequest) -> func.HttpResponse:
     """Identify the package actually loaded by the worker before deploying its API."""
     release = PACKAGED_RELEASE
     ready = bool(release) and release == os.environ.get("SONIC_RELEASE")

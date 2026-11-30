@@ -7,7 +7,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import StatusCode
 
 from core import telemetry
-from jobs.job_records import ProcessingClaimLost
+from core.errors import ClaimLostError
 
 
 @pytest.fixture
@@ -22,13 +22,13 @@ def exported_spans(monkeypatch):
 
 
 def test_processing_stage_reports_claim_loss_as_cancellation(exported_spans):
-    error = ProcessingClaimLost("claim no longer current")
+    error = ClaimLostError("claim no longer current")
 
     @telemetry.processing_stage("processing.analysis")
     def run():
         raise error
 
-    with pytest.raises(ProcessingClaimLost) as raised:
+    with pytest.raises(ClaimLostError) as raised:
         run()
 
     assert raised.value is error
@@ -64,7 +64,7 @@ def test_capture_exception_directly_suppresses_processing_claim_loss(monkeypatch
     logged = Mock()
     monkeypatch.setattr(telemetry, "safe_log", logged)
 
-    telemetry.capture_exception(ProcessingClaimLost("deleted mid-flight"))
+    telemetry.capture_exception(ClaimLostError("deleted mid-flight"))
 
     current_span.add_event.assert_not_called()
     logged.assert_not_called()

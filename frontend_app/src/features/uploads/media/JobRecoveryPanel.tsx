@@ -60,7 +60,7 @@ export function JobRecoveryPanel({
   const inUpload = selectedFiles !== undefined;
   const recovery = useJobRecovery(jobId, uploading, inUpload);
   const { job, busy, error, progress } = recovery;
-  if (!job || (!job.documents && !job.failure && !job.document_draft && job.status !== "queued"))
+  if (!job || (!job.documents && !job.failure && !job.document_draft))
     return statusControl ?? null;
   const owner = job.is_owned === true && !uploading;
   const visibleProgress = { ...uploadProgress, ...progress };
@@ -73,8 +73,7 @@ export function JobRecoveryPanel({
     !inUpload &&
     !files.length &&
     !job.failure &&
-    !job.document_draft &&
-    !(owner && job.status === "queued")
+    !job.document_draft
   )
     return statusControl ?? null;
   const terminal = ["completed", "failed", "error"].includes(job.status);
@@ -246,16 +245,6 @@ export function JobRecoveryPanel({
               : "Continue with successful files"}
         </Button>
       )}
-      {owner && job.status === "queued" && (
-        <Button
-          type="button"
-          variant="outline"
-          disabled={busy}
-          onClick={() => void start()}
-        >
-          Confirm processing request
-        </Button>
-      )}
       {inUpload && !uploading && (
         <Button
           className="w-full"
@@ -288,18 +277,12 @@ export function JobRecoveryPanel({
     return <StatusBadge status="pending" size={statusSize} aria-label={draftLabel}>{draftLabel}</StatusBadge>;
   }
 
-  const title = job.document_draft
-    ? "Resume upload"
-    : job.failure || files.length
-      ? "Error details"
-      : "Confirm processing request";
+  const title = job.document_draft ? "Resume upload" : "Error details";
   const label = job.document_draft
     ? draftLabel
     : failed
       ? "Failed"
-      : files.length || job.failure
-        ? "File errors"
-        : "Queued";
+      : "File errors";
   const Icon = job.document_draft ? Upload : failed ? XCircle : CircleAlert;
 
   return (

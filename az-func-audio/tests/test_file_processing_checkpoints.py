@@ -1,3 +1,5 @@
+"""Tests for JobStore source claims, ETag contention recovery, and artifact registration."""
+
 import copy
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
@@ -5,8 +7,8 @@ from unittest.mock import Mock
 import pytest
 from azure.cosmos.exceptions import CosmosHttpResponseError
 
-from jobs.file_progress import FileProgress
-from jobs.job_records import JobRecords, ProcessingClaimLost
+from core.errors import ClaimLostError
+from storage.job_store import JobStore
 
 
 def fixture():
@@ -20,27 +22,24 @@ def fixture():
             {"id": "two", "status": "uploaded"},
         ],
     }
-    cosmos = Mock()
-    cosmos.replace_if_current = JobRecords.replace_if_current.__get__(cosmos)
-    cosmos.parse_expiry = JobRecords.parse_expiry
-    cosmos.get_job_by_id.side_effect = lambda _: copy.deepcopy(job)
-    cosmos.jobs_container.replace_item.side_effect = lambda **kw: job.update(kw["body"]) or kw["body"]
     now = datetime(2026, 11, 14, tzinfo=UTC)
-    state = FileProgress(
-        cosmos,
-        {"job_id": "job", "generation": "g", "document_id": "one"},
-        now=lambda: now,
+    store = JobStore.__new__(JobStore)
+    store.now = lambda: now
+    store.jobs_container = Mock()
+    store.jobs_container.read_item.side_effect = lambda **kw: copy.deepcopy(job)
+    store.jobs_container.replace_item.side_effect = (
+        lambda **kw: job.update(kw["body"]) or copy.deepcopy(job)
     )
-    return job, cosmos, state
+    return job, store
 
 
 def test_duplicate_activity_cannot_claim_a_live_source():
-    _, _, state = fixture()
-    token, source, _ = state.claim_file()
+    _, store = fixture()
+    token, source, _ = store.claim_source("job", "g", "one")
     assert source["id"] == "one"
-    assert state.claim_file()[1] is None
-    state.release_file_claim(token, status="processed", text_path="source.txt")
-    assert state.claim_file()[1] is None
+    assert store.claim_source("job", "g", "one")[1] is None
+    store.release_source_claim("job", "g", "one", token, status="processed", text_path="source.txt")
+    assert store.claim_source("job", "g", "one")[1] is None
 
 
 @pytest.mark.parametrize(
@@ -53,16 +52,16 @@ def test_duplicate_activity_cannot_claim_a_live_source():
     ],
 )
 def test_old_activity_cannot_publish_after_generation_deletion_or_expiry(updates):
-    job, _, state = fixture()
-    token, _, _ = state.claim_file()
+    job, store = fixture()
+    token, _, _ = store.claim_source("job", "g", "one")
     job.update(updates)
-    with pytest.raises(ProcessingClaimLost):
-        state.release_file_claim(token, status="processed")
+    with pytest.raises(ClaimLostError):
+        store.release_source_claim("job", "g", "one", token, status="processed")
 
 
 def test_conflict_reloads_manifest_preserving_other_source_progress():
-    job, cosmos, state = fixture()
-    token, _, _ = state.claim_file()
+    job, store = fixture()
+    token, _, _ = store.claim_source("job", "g", "one")
     first = True
 
     def replace(**kw):
@@ -72,34 +71,34 @@ def test_conflict_reloads_manifest_preserving_other_source_progress():
             job["documents"][1]["status"] = "processed"
             raise CosmosHttpResponseError(status_code=412)
         job.update(kw["body"])
-        return kw["body"]
+        return copy.deepcopy(job)
 
-    cosmos.jobs_container.replace_item.side_effect = replace
-    state.release_file_claim(token, status="processed")
+    store.jobs_container.replace_item.side_effect = replace
+    store.release_source_claim("job", "g", "one", token, status="processed")
     assert [d["status"] for d in job["documents"]] == ["processed", "processed"]
 
 
 def test_expired_activity_cannot_overwrite_replacement_owner():
-    job, _, state = fixture()
-    token, _, _ = state.claim_file()
+    job, store = fixture()
+    token, _, _ = store.claim_source("job", "g", "one")
     job["documents"][0]["activity_claim"]["expires_at"] = (
-        state.now() - timedelta(seconds=1)
+        store.now() - timedelta(seconds=1)
     ).isoformat()
-    replacement, _, _ = state.claim_file()
+    replacement, _, _ = store.claim_source("job", "g", "one")
     assert replacement != token
-    with pytest.raises(ProcessingClaimLost):
-        state.release_file_claim(token, status="processed")
+    with pytest.raises(ClaimLostError):
+        store.release_source_claim("job", "g", "one", token, status="processed")
 
 
 def test_checkpoint_keeps_claim_until_activity_releases_it():
-    job, _, state = fixture()
-    token, _, _ = state.claim_file()
-    state.save_file_checkpoint(token, speech_submission_started="started")
+    job, store = fixture()
+    token, _, _ = store.claim_source("job", "g", "one")
+    store.save_source_checkpoint("job", "g", "one", token, speech_submission_started="started")
     file = job["documents"][0]
     assert file["activity_claim"]["token"] == token
     assert file["speech_submission_started"] == "started"
 
-    state.release_file_claim(token, speech_job_id="speech-id")
+    store.release_source_claim("job", "g", "one", token, speech_job_id="speech-id")
     file = job["documents"][0]
     assert "activity_claim" not in file
     assert file["status"] == "processing"
@@ -107,13 +106,13 @@ def test_checkpoint_keeps_claim_until_activity_releases_it():
 
 
 def test_artifact_registration_is_idempotent_and_requires_file_ownership():
-    job, _, state = fixture()
-    token, _, _ = state.claim_file()
-    state.register_text_artifact(token, "source.txt")
-    state.register_text_artifact(token, "source.txt")
+    job, store = fixture()
+    token, _, _ = store.claim_source("job", "g", "one")
+    store.register_source_artifact("job", "g", "one", token, "source.txt")
+    store.register_source_artifact("job", "g", "one", token, "source.txt")
     assert job["processing_artifact_paths"] == ["source.txt"]
 
-    state.release_file_claim(token)
-    with pytest.raises(ProcessingClaimLost):
-        state.register_text_artifact(token, "late.txt")
+    store.release_source_claim("job", "g", "one", token)
+    with pytest.raises(ClaimLostError):
+        store.register_source_artifact("job", "g", "one", token, "late.txt")
     assert job["processing_artifact_paths"] == ["source.txt"]

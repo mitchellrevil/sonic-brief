@@ -29,15 +29,13 @@ def test_administrator_recovery_uses_actor_and_operation(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_queue_invocation_failure_does_not_export_private_exception_text(monkeypatch):
-    from triggers import processing
+    from triggers import ingest
 
-    monkeypatch.setattr(
-        processing.worker_dependencies, "get_job_records", Mock(return_value=Mock())
-    )
+    monkeypatch.setattr(ingest.container, "_job_store", Mock())
     dispatch = AsyncMock(side_effect=ValueError("private.docx?sig=secret"))
-    monkeypatch.setattr(processing, "dispatch_upload", dispatch)
+    monkeypatch.setattr(ingest, "dispatch_upload", dispatch)
     binding = json.dumps({"taskHubName": "test", "creationUrls": {}, "managementUrls": {}})
-    handle_message = processing.process_accepted_recording.build().get_user_function()
+    handle_message = ingest.start_job_processing.build().get_user_function()
     with pytest.raises(RuntimeError) as failure:
         await handle_message(message=Mock(), client=binding, context=None)
     dispatch.assert_awaited_once()

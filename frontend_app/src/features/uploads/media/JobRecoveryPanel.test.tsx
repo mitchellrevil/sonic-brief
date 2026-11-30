@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { useAttachmentUpload } from "../attachments/useAttachmentUpload";
@@ -14,6 +14,11 @@ const api = vi.hoisted(() => ({
   uploadData: vi.fn(),
   stageBlock: vi.fn(),
   commitBlockList: vi.fn(),
+}));
+// jsdom cannot decode media metadata from the synthetic WAV.
+vi.mock(import("@/lib/file-utils"), async (importOriginal) => ({
+  ...await importOriginal(),
+  validateAndGetAudioMetadata: vi.fn().mockResolvedValue({ isValid: true, duration: 120 }),
 }));
 vi.mock("@azure/storage-blob", () => ({
   BlockBlobClient: class {
@@ -114,16 +119,33 @@ const selectedFiles = [
   new File(["second"], "second.txt"),
 ];
 
-function show() {
+function show(status = "Uploaded") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <JobRecoveryPanel jobId="job" statusControl={<span>Uploaded</span>} />
+      <JobRecoveryPanel jobId="job" statusControl={<span>{status}</span>} />
     </QueryClientProvider>,
   );
 }
+
+it("keeps a healthy queued job as a plain status badge", async () => {
+  job = {
+    id: "job",
+    status: "queued",
+    is_owned: true,
+  };
+
+  await act(async () => {
+    show("Queued");
+  });
+  expect(screen.getByText("Queued")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /queued|confirm processing/i }),
+  ).not.toBeInTheDocument();
+  expect(api.post).not.toHaveBeenCalled();
+});
 it("shows partial success and retries only the failed source", async () => {
   show();
   fireEvent.click(await screen.findByRole("button", { name: "File errors. Error details" }));
@@ -289,7 +311,13 @@ it("uploads each file independently and waits for explicit processing", async ()
     expect.stringMatching(/\/upload\/complete$/),
     {
       blob_url: "https://example.invalid/recordings/large.wav",
-      attachment: { job_id: "job", document_id: "one", filename: "large.wav", retry: false },
+      attachment: {
+        job_id: "job",
+        document_id: "one",
+        filename: "large.wav",
+        retry: false,
+        audio_duration_seconds: 120,
+      },
     },
     expect.any(Object),
   );

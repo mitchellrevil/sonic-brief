@@ -25,7 +25,7 @@ if pkg_root not in sys.path:
 from config import AppConfig
 from blob_files import BlobFiles
 from analysis.model_client import AnalysisModelClient
-from jobs.job_records import JobRecords
+from storage.job_store import JobStore
 from transcripts.documents import DocumentTextExtractor
 
 
@@ -132,8 +132,8 @@ def storage_service(app_config, mock_credential, mock_blob_service_client):
 
 @pytest.fixture
 def cosmos_service(app_config, mock_credential, mock_cosmos_client):
-    """Provide a JobRecords with mocked dependencies."""
-    return JobRecords(
+    """Provide a JobStore with mocked dependencies."""
+    return JobStore(
         config=app_config,
         credential=mock_credential,
         cosmos_client=mock_cosmos_client

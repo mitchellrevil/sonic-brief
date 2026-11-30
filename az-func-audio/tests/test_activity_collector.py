@@ -73,7 +73,7 @@ def test_import_uses_synchronous_cosmos_client_lifecycle(monkeypatch, fails):
     monkeypatch.setattr(activity_collector, "DefaultAzureCredential", MagicMock())
     monkeypatch.setattr(activity_collector, "LogsQueryClient", MagicMock())
     monkeypatch.setattr(
-        activity_collector, "JobRecords", MagicMock(return_value=cosmos)
+        activity_collector, "JobStore", MagicMock(return_value=cosmos)
     )
     monkeypatch.setattr(
         activity_collector, "UsageImporter", MagicMock(return_value=collector)

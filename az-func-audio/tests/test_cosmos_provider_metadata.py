@@ -8,7 +8,7 @@ when present in the prompt document.
 import pytest
 from unittest.mock import Mock, MagicMock
 
-from jobs.job_records import JobRecords
+from storage.job_store import JobStore
 
 
 def test_cosmos_service_returns_analysis_provider(app_config, mock_credential):
@@ -28,7 +28,7 @@ def test_cosmos_service_returns_analysis_provider(app_config, mock_credential):
     
     mock_container.query_items.return_value = [prompt_doc]
     
-    service = JobRecords(config=app_config, credential=mock_credential, cosmos_client=mock_client)
+    service = JobStore(config=app_config, credential=mock_credential, cosmos_client=mock_client)
     result = service.get_prompt_metadata("prompt-123")
     
     assert result["analysis_provider"] == "chat_completions"
@@ -51,7 +51,7 @@ def test_cosmos_service_handles_missing_analysis_provider(app_config, mock_crede
     
     mock_container.query_items.return_value = [prompt_doc]
     
-    service = JobRecords(config=app_config, credential=mock_credential, cosmos_client=mock_client)
+    service = JobStore(config=app_config, credential=mock_credential, cosmos_client=mock_client)
     result = service.get_prompt_metadata("prompt-456")
     
     # Should not have analysis_provider key
@@ -76,7 +76,7 @@ def test_cosmos_service_returns_none_for_explicit_none_provider(app_config, mock
     
     mock_container.query_items.return_value = [prompt_doc]
     
-    service = JobRecords(config=app_config, credential=mock_credential, cosmos_client=mock_client)
+    service = JobStore(config=app_config, credential=mock_credential, cosmos_client=mock_client)
     result = service.get_prompt_metadata("prompt-789")
     
     # Should preserve None value

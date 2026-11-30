@@ -154,7 +154,7 @@ class TemplateCatalog:
         self.container = container
 
     def get_inference_catalog(self):
-        from jobs.job_records import COSMOS_SERVICE_ERRORS, CosmosServiceError
+        from core.errors import COSMOS_SERVICE_ERRORS, CosmosServiceError
 
         try:
             catalog = self.container.read_item(item="inference_catalog", partition_key="inference_catalog")
@@ -165,7 +165,7 @@ class TemplateCatalog:
             raise CosmosServiceError("Inference catalog unavailable; analysis cannot start") from exc
 
     def get_prompt_metadata(self, subcategory_id):
-        from jobs.job_records import COSMOS_SERVICE_ERRORS, CosmosServiceError
+        from core.errors import COSMOS_SERVICE_ERRORS, CosmosServiceError
 
         try:
             prompts = self.container.query_items(
@@ -181,7 +181,7 @@ class TemplateCatalog:
             raise CosmosServiceError("Error retrieving prompt metadata") from exc
 
     def get_prompts(self, subcategory_id):
-        from jobs.job_records import CosmosServiceError
+        from core.errors import CosmosServiceError
 
         prompts = self.get_prompt_metadata(subcategory_id).get("prompts") or {}
         if not prompts:
