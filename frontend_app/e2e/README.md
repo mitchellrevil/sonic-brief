@@ -15,7 +15,11 @@ run independent files concurrently; tests within each file remain serial because
 the credential tests reset shared API state. Each test gets a fresh browser context.
 Failure traces and screenshots are included in `playwright-report/ci`.
 
-For credential-session checks alone, use `playwright.regressions.config.ts`.
+To run only the credential-session checks with the local API:
+
+```sh
+pnpm exec playwright test --config playwright.ci.config.ts dependency-regressions.spec.ts
+```
 
 The browser-specific Vite configuration discovers harness dependencies and warms
 their source files before navigation. It uses a separate cache and inherits the
@@ -27,7 +31,31 @@ instead of waiting for each export interval. Native timers still deliver uncaugh
 errors and rejected promises. The separate outage test checks scheduled exports
 and buffer saturation with controlled time.
 
-## How auth works
+## Mocked browser checks
+
+These checks start only Vite and use browser fixtures or mocked network replies.
+
+```sh
+pnpm exec playwright test --config e2e/playwright.mocked.config.ts
+```
+
+Pass a spec filename such as `recording-drafts.spec.ts` to run one area.
+
+## Offline checks
+
+Build the frontend with the API URL unset, then run the offline suite against the
+generated service worker and its local fixture server.
+
+```sh
+pnpm build
+pnpm exec playwright test --config e2e/playwright.offline.config.ts
+```
+
+## Signed-in checks
+
+The default config serves signed-in tests with role-based credentials.
+
+### How auth works
 
 Tests use cookie-based sessions from the FastAPI backend.
 
@@ -40,7 +68,7 @@ Tests use cookie-based sessions from the FastAPI backend.
 
 These files contain cookies for the backend origin and optional localStorage hints for the frontend origin.
 
-## Required environment variables
+### Required environment variables
 
 By default, provide credentials via env vars:
 
@@ -52,7 +80,7 @@ Optional:
 - `E2E_FRONTEND_URL` (default `http://localhost:3000`)
 - `E2E_BACKEND_URL` (default `http://localhost:8000`)
 
-## Local-only convenience: passwords file
+### Optional password file
 
 If you have a local file with `email,password` lines (for example `.env.passwords` in repo root), you can opt in:
 
@@ -61,7 +89,7 @@ If you have a local file with `email,password` lines (for example `.env.password
 
 The setup infers roles from email local-parts (`admin@...`, `editor@...`, otherwise `user`).
 
-## Running
+### Running
 
 Start the backend and frontend, then run:
 
