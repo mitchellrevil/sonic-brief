@@ -491,7 +491,12 @@ export function AppSidebar({ children }: AppSidebarProps) {
             sidebarLayout === "top" ? "md:flex-row" : "md:flex-col",
           )}
         >
-          <div className={cn("bg-sidebar flex shrink-0 items-center justify-center", sidebarLayout === "top" ? "h-12 px-3" : "h-24 w-full")}>
+          <div
+            className={cn(
+              "bg-sidebar flex shrink-0 items-center justify-center",
+              sidebarLayout === "top" ? "h-12 px-3" : "h-24 w-full",
+            )}
+          >
             <SonicBrand compact={sidebarLayout === "top" || !isOpen} />
           </div>
 

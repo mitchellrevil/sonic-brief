@@ -55,10 +55,30 @@ Find recordings in one library, filter by date or status, and open completed job
 <p align="center"><img src="docs/images/03-record-mobile.png" alt="Mobile recording screen with microphone controls, talking points, and a large start button" width="320"></p>
 </details>
 
+## Transcription notes
+
+Template editors can maintain transcription vocabulary in the Vocabulary tab.
+In Forms, mark a short-answer or long-answer field with Use as transcription hints.
+Names and terms entered in those fields are used when recording or uploading audio.
+Use one term per line or separate terms with commas, up to 100 terms per list.
+These hints supplement each other for fast transcription; batch transcription
+keeps its existing behaviour. Hints improve recognition but do not assign names
+to speakers or guarantee a spelling.
+
+Standard Speech and MAI transcripts use the same grouping rules for recognised
+words with timings: speaker changes, sentence endings, pauses of at least one
+second, and limits of 30 words or 15 seconds per segment. Overlapping turns stay
+separate. When usable word timings are unavailable, the original phrase text is
+retained. New text transcripts include segment end times; existing transcripts
+remain readable. The companion `_transcription.json` artifact retains the full
+Speech response, including available word timings, under the recording's existing
+storage and cleanup rules. Grouping does not correct model speaker attribution.
+
 ## Documentation
 
 | I want to…                                 | Read                                                                                    |
 | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| Understand upload processing | [Processing architecture](docs/processing-and-upload-architecture.md) |
 | Configure AI models and template arguments | [Model catalogue](docs/model-catalog.md)                                                |
 | Set up Sonic Brief locally | [Get Started guide](docs/getting-started.md) |
 | Work on the frontend | [Frontend reference](frontend_app/README.md) · [Quickstart](frontend_app/QUICKSTART.md) |

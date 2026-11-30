@@ -172,15 +172,11 @@ async function capture(name) {
   });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(650); // Let route transitions and responsive layout settle.
-  if (page.viewportSize().width >= 768)
-    await page
-      .getByRole("img", { name: "Sonic Brief", exact: true })
-      .first()
-      .waitFor();
-  if (await page.locator('img[src="/logo.png"]').count())
-    throw new Error(
-      "The obsolete logo is still present; capture the current branding.",
-    );
+  if (page.viewportSize().width >= 768) {
+    const brand = page.locator('img[src="/sidebar-brand.svg"]');
+    await brand.waitFor();
+    await brand.evaluate((image) => image.decode());
+  }
   if (await page.getByText("An error occurred", { exact: true }).count())
     throw new Error("Resolve the fixture error before publishing screenshots.");
   await page.screenshot({ path: `${out}/${name}.png`, animations: "disabled" });

@@ -2,6 +2,10 @@ type RuntimeConfig = {
   clientId?: string;
   tenantId?: string;
   apiScope?: string;
+  links?: {
+    helpDocumentation?: string;
+    supportRequest?: string;
+  };
   telemetry?: {
     connectionString?: string;
     adoptionEnabled?: boolean;

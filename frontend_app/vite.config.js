@@ -18,7 +18,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'favicon.ico', 'sonic-mark.svg', 'logo.png', 'logo192.png', 'logo512.png'],
+      includeAssets: ['favicon.svg', 'favicon.ico', 'sonic-mark.svg', 'sidebar-brand.svg', 'logo192.png', 'logo512.png'],
       manifest: {
         name: 'Sonic Brief',
         short_name: 'Sonic Brief',

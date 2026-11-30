@@ -6,31 +6,24 @@ interface SonicBrandProps {
 }
 
 export function SonicBrand({ compact = false, className }: SonicBrandProps) {
-  return (
-    <div
-      role="img"
-      aria-label="Sonic Brief"
-      className={cn(
-        "text-sidebar-foreground flex shrink-0 items-center",
-        className,
-      )}
-    >
+  if (compact) {
+    return (
       <span
-        aria-hidden="true"
+        role="img"
+        aria-label="Sonic Brief"
         className={cn(
-          "block shrink-0 bg-current [mask-image:url('/sonic-mark.svg')] [mask-size:contain] [mask-position:center] [mask-repeat:no-repeat]",
-          compact ? "h-9 w-4" : "h-14 w-7",
+          "text-sidebar-foreground block h-9 w-4 shrink-0 bg-current [mask-image:url('/sonic-mark.svg')] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain]",
+          className,
         )}
       />
-      {!compact && (
-        <span
-          aria-hidden="true"
-          className="ml-3 flex flex-col text-[1.375rem] leading-[1.05] font-bold tracking-tight"
-        >
-          <span>Sonic</span>
-          <span>Brief</span>
-        </span>
-      )}
-    </div>
+    );
+  }
+
+  return (
+    <img
+      src="/sidebar-brand.svg"
+      alt="Sonic Brief"
+      className={cn("h-[4.5rem] w-40 shrink-0 object-contain", className)}
+    />
   );
 }

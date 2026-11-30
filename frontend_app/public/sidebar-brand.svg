@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 72">
+  <svg x="27" y="8" width="27" height="56" viewBox="0 0 440 1000"><path fill="#fff" d="M320 0C388-4 430 37 430 94C430 148 395 171 344 204C275 249 240 284 240 333C240 378 271 411 310 452C362 507 402 560 402 637C402 765 280 925 166 981C108 1010 43 1005 15 968C-17 924 1 879 44 830C94 773 180 719 180 655C180 612 147 566 105 511C52 442 18 395 18 333C18 204 178 7 320 0Z"/></svg>
+  <text x="66" y="32" fill="#fff" font-family="Arial, sans-serif" font-size="22" font-weight="700">
+    <tspan x="66">Sonic</tspan><tspan x="66" dy="23">Brief</tspan>
+  </text>
+</svg>
