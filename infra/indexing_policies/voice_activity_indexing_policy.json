@@ -1,0 +1,21 @@
+{
+  "indexingMode": "consistent",
+  "automatic": true,
+  "includedPaths": [
+    { "path": "/kind/?" },
+    { "path": "/day/?" },
+    { "path": "/timestamp/?" },
+    { "path": "/sort_key/?" },
+    { "path": "/feature/?" },
+    { "path": "/stage/?" },
+    { "path": "/user_id/?" },
+    { "path": "/template_id/?" },
+    { "path": "/business_unit_ids/[]/?" }
+  ],
+  "excludedPaths": [{ "path": "/*" }],
+  "compositeIndexes": [
+    [{ "path": "/kind", "order": "ascending" }, { "path": "/sort_key", "order": "descending" }],
+    [{ "path": "/kind", "order": "ascending" }, { "path": "/day", "order": "ascending" }],
+    [{ "path": "/kind", "order": "ascending" }, { "path": "/timestamp", "order": "ascending" }]
+  ]
+}
