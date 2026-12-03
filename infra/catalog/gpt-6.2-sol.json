@@ -1,0 +1,17 @@
+{
+  "key": "gpt-6.2-sol",
+  "display_name": "GPT-6.2 Sol",
+  "deployment": "gpt-6.2-sol",
+  "provider": "responses",
+  "status": "active",
+  "retires_at": "2027-11-17T00:00:00Z",
+  "parameters": {
+    "max_output_tokens": {
+      "kind": "integer",
+      "label": "Maximum output tokens",
+      "description": "Maximum output tokens, including reasoning tokens",
+      "min": 1
+    }
+  },
+  "request_defaults": {}
+}
