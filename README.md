@@ -27,6 +27,10 @@ Use it as a foundation for team meetings, project reviews, interviews, and commu
 
 ## Product tour
 
+Watch a fictional meeting go from recording to transcript and written brief in this narrated walkthrough (2 min 26 sec).
+
+https://github.com/user-attachments/assets/83febacc-3ddf-45a3-b156-f12950d1be11
+
 <img src="docs/images/product-tour.png" alt="Sonic Brief desktop file library alongside its mobile recording interface, using fictional meeting data" width="100%">
 
 <p align="center"><sub>Real application screens, captured locally with fictional data. Features depend on permissions and configuration.</sub></p>
