@@ -27,6 +27,8 @@ Use it as a foundation for team meetings, project reviews, interviews, and commu
 
 ## Product tour
 
+[Download the narrated product tour (MP4, 2 min 26 sec)](docs/videos/sonic-brief-tour.mp4?raw=true) to follow a fictional meeting from recording on desktop or mobile through to its transcript and written brief.
+
 <img src="docs/images/product-tour.png" alt="Sonic Brief desktop file library alongside its mobile recording interface, using fictional meeting data" width="100%">
 
 <p align="center"><sub>Real application screens, captured locally with fictional data. Features depend on permissions and configuration.</sub></p>
